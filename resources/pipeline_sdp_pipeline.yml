@@ -1,0 +1,61 @@
+# Lakeflow Declarative Pipeline Resource Definition
+# This pipeline processes orders and customers data through medallion architecture
+
+resources:
+  pipelines:
+    pipeline_sdp_pipeline:
+      name: "pipeline_sdp_${var.environment}"
+
+      # Pipeline edition (CORE, PRO, or ADVANCED)
+      edition: "ADVANCED"
+
+      # Use serverless compute (recommended for 2025)
+      serverless: true
+
+      # Enable Photon acceleration for better performance
+      photon: true
+
+      # Catalog (required for serverless)
+      catalog: "${var.catalog}"
+
+      # Target schema (required for Unity Catalog default publishing mode)
+      # This is the default schema; tables can be created in other schemas using schema.table syntax
+      schema: "${var.bronze_schema}"
+
+      # Pipeline libraries - SQL transformation files organized by medallion layer
+      libraries:
+        - file:
+            path: ../src/bronze/*.sql
+        - file:
+            path: ../src/silver/*.sql
+        - file:
+            path: ../src/gold/*.sql
+
+      # Configuration variables passed to pipeline
+      configuration:
+        source: "${var.volume_path}"
+        catalog: "${var.catalog}"
+        bronze_schema: "${var.bronze_schema}"
+        silver_schema: "${var.silver_schema}"
+        gold_schema: "${var.gold_schema}"
+        environment: "${var.environment}"
+
+      # Pipeline mode - triggered (manual/scheduled) or continuous
+      continuous: false
+
+      # Development settings
+      development: false
+
+      # Channel - CURRENT or PREVIEW for latest features
+      channel: "CURRENT"
+
+      # Data quality and monitoring
+      # Note: Notifications disabled for CI/CD compatibility
+      # To enable, set notification_email variable in GitHub or uncomment with a valid email
+      # notifications:
+      #   - email_recipients:
+      #       - ${var.notification_email}
+      #     alerts:
+      #       - "on-update-failure"
+      #       - "on-update-fatal-failure"
+      #       - "on-flow-failure"

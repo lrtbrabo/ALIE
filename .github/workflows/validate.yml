@@ -1,0 +1,81 @@
+# Validate Databricks Asset Bundle on Pull Request
+# This workflow runs bundle validation to catch configuration errors early
+
+name: Validate Bundle
+
+on:
+  pull_request:
+    branches:
+      - main
+      - dev
+      - qa
+    paths:
+      - 'databricks.yml'
+      - 'resources/**'
+      - 'src/**'
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
+  id-token: write  # Required for workload identity federation
+
+jobs:
+  validate-dev:
+    name: Validate Dev Target
+    runs-on: ubuntu-latest
+    environment: dev
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Databricks CLI
+        uses: databricks/setup-cli@main
+
+      - name: Validate bundle (dev target)
+        run: databricks bundle validate -t dev
+        env:
+          DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+          DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+          BUNDLE_VAR_service_principal: ${{ vars.SERVICE_PRINCIPAL_ID }}
+
+  validate-qa:
+    name: Validate QA Target
+    runs-on: ubuntu-latest
+    environment: qa
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Databricks CLI
+        uses: databricks/setup-cli@main
+
+      - name: Validate bundle (qa target)
+        run: databricks bundle validate -t qa
+        env:
+          DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+          DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+          BUNDLE_VAR_service_principal: ${{ vars.SERVICE_PRINCIPAL_ID }}
+
+  validate-prd:
+    name: Validate Production Target
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Databricks CLI
+        uses: databricks/setup-cli@main
+
+      - name: Validate bundle (prd target)
+        run: databricks bundle validate -t prd
+        env:
+          DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+          DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+          BUNDLE_VAR_service_principal: ${{ vars.SERVICE_PRINCIPAL_ID }}

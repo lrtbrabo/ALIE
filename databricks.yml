@@ -1,0 +1,84 @@
+# Databricks Asset Bundle Configuration for pipeline_sdp
+
+bundle:
+  name: pipeline_sdp
+  databricks_cli_version: ">=0.218.0"
+
+include:
+  - resources/*.yml
+
+sync:
+  include:
+    - src/**/*.py
+    - src/**/*.sql
+
+variables:
+  environment:
+    description: "Environment name (dev, qa, prd)"
+  catalog:
+    default: "lrtbrabo_${var.environment}"
+  bronze_schema:
+    default: "bronze"
+  silver_schema:
+    default: "silver"
+  gold_schema:
+    default: "gold"
+  volume_path:
+    default: "/Volumes/${var.catalog}/default/raw"
+  service_principal:
+    default: ""
+  schedule_pause_status:
+    default: "PAUSED"
+
+targets:
+  local:
+    mode: development
+    workspace:
+      host: https://adb-6313129442315904.4.azuredatabricks.net
+      root_path: /Users/${workspace.current_user.userName}/.bundle/${bundle.name}/local
+    presets:
+      name_prefix: "${workspace.current_user.short_name}_"
+    variables:
+      environment: "dev"
+      bronze_schema: "bronze_${workspace.current_user.short_name}"
+      silver_schema: "silver_${workspace.current_user.short_name}"
+      gold_schema: "gold_${workspace.current_user.short_name}"
+
+  dev:
+    mode: development
+    workspace:
+      host: https://adb-6313129442315904.4.azuredatabricks.net
+      root_path: /Users/${workspace.current_user.userName}/.bundle/${bundle.name}/dev
+    run_as:
+      service_principal_name: ${var.service_principal}
+    variables:
+      environment: "dev"
+
+  qa:
+    mode: development
+    workspace:
+      host: https://adb-6313129442315904.4.azuredatabricks.net
+      root_path: /Users/${workspace.current_user.userName}/.bundle/${bundle.name}/qa
+    run_as:
+      service_principal_name: ${var.service_principal}
+    presets:
+      tags:
+        environment: qa
+        managed_by: databricks_asset_bundles
+    variables:
+      environment: "qa"
+
+  prd:
+    mode: production
+    workspace:
+      host: https://adb-6313129442315904.4.azuredatabricks.net
+      root_path: /Users/${workspace.current_user.userName}/.bundle/${bundle.name}/prd
+    run_as:
+      service_principal_name: ${var.service_principal}
+    presets:
+      tags:
+        environment: production
+        managed_by: databricks_asset_bundles
+    variables:
+      environment: "prd"
+      schedule_pause_status: "UNPAUSED"
