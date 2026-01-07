@@ -191,11 +191,44 @@ Use this file when KB confidence < 95%. Find the topic, get the URL, use WebFetc
 
 ---
 
+## Auto Loader
+
+### Core Documentation
+| Topic | URL |
+|-------|-----|
+| Auto Loader Overview | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/ |
+| Auto Loader Options | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/options.html |
+| Schema Inference | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/schema.html |
+| File Detection Modes | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/file-detection-modes.html |
+| Production Considerations | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/production.html |
+
+### Cloud-Specific Documentation
+| Topic | URL |
+|-------|-----|
+| Auto Loader (AWS) | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/ |
+| Auto Loader (Azure) | https://docs.databricks.com/azure/en/ingestion/cloud-object-storage/auto-loader/ |
+| Auto Loader (GCP) | https://docs.databricks.com/gcp/en/ingestion/cloud-object-storage/auto-loader/ |
+
+### File Notifications Setup
+| Topic | URL |
+|-------|-----|
+| AWS S3 Notifications | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/file-notification-mode.html |
+| Azure Event Grid | https://docs.databricks.com/azure/en/ingestion/cloud-object-storage/auto-loader/file-notification-mode.html |
+| GCP Pub/Sub | https://docs.databricks.com/gcp/en/ingestion/cloud-object-storage/auto-loader/file-notification-mode.html |
+
+### Format-Specific
+| Topic | URL |
+|-------|-----|
+| JSON Format Options | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/options.html#json-options |
+| CSV Format Options | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/options.html#csv-options |
+| XML Format Options | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/options.html#xml-options |
+
+---
+
 ## Related Documentation
 
 | Topic | URL |
 |-------|-----|
-| Auto Loader | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/ |
 | Delta Lake | https://docs.databricks.com/aws/en/delta/ |
 | Unity Catalog | https://docs.databricks.com/aws/en/data-governance/unity-catalog/ |
 | Structured Streaming | https://docs.databricks.com/aws/en/structured-streaming/concepts |

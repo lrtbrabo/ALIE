@@ -186,3 +186,120 @@ def valid_orders():
 def quarantine_orders():
     return spark.readStream.table("raw_orders").filter("amount <= 0")
 ```
+
+## Advanced Validation Layer Pattern (SQL)
+
+Define validation logic ONCE in an intermediate table, then split into clean/quarantine:
+
+### Step 1: Raw Ingestion
+
+```sql
+-- Raw data ingested from source
+CREATE OR REFRESH STREAMING TABLE ${catalog}.${bronze_schema}.customers_raw
+  TBLPROPERTIES (
+    "quality" = "bronze",
+    "pipelines.reset.allowed" = false
+  )
+AS SELECT
+  *,
+  current_timestamp() AS processing_time,
+  _metadata.file_name AS source_file
+FROM STREAM read_files("${source}/customers", format => "json");
+```
+
+### Step 2: Validation Layer (Single Source of Truth)
+
+```sql
+-- Intermediate table with validation flags - defines rules ONCE
+CREATE OR REFRESH STREAMING TABLE ${catalog}.${bronze_schema}.customers_validated
+  COMMENT "Customer records with validation flags"
+  TBLPROPERTIES ("quality" = "bronze")
+AS SELECT
+  *,
+  -- Parse/transform fields
+  CAST(from_unixtime(timestamp) AS timestamp) AS timestamp_datetime,
+
+  -- Single is_valid flag: true if ALL conditions pass
+  (
+    operation IS NOT NULL
+    AND (name IS NOT NULL OR operation = 'DELETE')
+    AND (
+      (address IS NOT NULL AND city IS NOT NULL AND state IS NOT NULL)
+      OR operation = 'DELETE'
+    )
+    AND (
+      rlike(email, '^([a-zA-Z0-9_\\-\\.]+)@([a-zA-Z0-9_\\-\\.]+)\\.([a-zA-Z]{2,5})$')
+      OR operation = 'DELETE'
+    )
+  ) AS is_valid,
+
+  -- Collect all validation errors for debugging
+  ARRAY_COMPACT(ARRAY(
+    CASE WHEN operation IS NULL THEN 'missing_operation' END,
+    CASE WHEN NOT (name IS NOT NULL OR operation = 'DELETE') THEN 'missing_name' END,
+    CASE WHEN NOT (
+      (address IS NOT NULL AND city IS NOT NULL AND state IS NOT NULL)
+      OR operation = 'DELETE'
+    ) THEN 'incomplete_address' END,
+    CASE WHEN NOT (
+      rlike(email, '^([a-zA-Z0-9_\\-\\.]+)@([a-zA-Z0-9_\\-\\.]+)\\.([a-zA-Z]{2,5})$')
+      OR operation = 'DELETE'
+    ) THEN 'invalid_email' END
+  )) AS validation_errors
+FROM STREAM ${catalog}.${bronze_schema}.customers_raw;
+```
+
+### Step 3: Clean Table (Valid Records Only)
+
+```sql
+-- Clean table: only valid records proceed
+CREATE OR REFRESH STREAMING TABLE ${catalog}.${bronze_schema}.customers_clean
+  (
+    CONSTRAINT valid_id EXPECT (customer_id IS NOT NULL) ON VIOLATION FAIL UPDATE,
+    CONSTRAINT all_valid EXPECT (is_valid = true)
+  )
+  COMMENT "Validated records ready for processing"
+  TBLPROPERTIES ("quality" = "bronze")
+AS SELECT * FROM STREAM ${catalog}.${bronze_schema}.customers_validated
+WHERE is_valid = true;
+```
+
+### Step 4: Quarantine Table (Invalid Records)
+
+```sql
+-- Quarantine: invalid records for review
+CREATE OR REFRESH STREAMING TABLE ${catalog}.${bronze_schema}.customers_quarantine
+  COMMENT "Records that failed validation"
+  TBLPROPERTIES (
+    "quality" = "quarantine",
+    "pipelines.reset.allowed" = true
+  )
+AS SELECT
+  *,
+  current_timestamp() AS quarantined_at
+FROM STREAM ${catalog}.${bronze_schema}.customers_validated
+WHERE is_valid = false;
+```
+
+### Key Benefits
+
+1. **Single source of truth**: Validation logic defined once in `*_validated` table
+2. **Error tracking**: `validation_errors` array shows exactly what failed
+3. **Clean separation**: `*_clean` and `*_quarantine` simply filter by `is_valid`
+4. **Auditable**: Quarantine includes `quarantined_at` timestamp
+5. **DELETE handling**: Validation allows DELETE operations to bypass field checks
+
+### ARRAY_COMPACT Pattern
+
+```sql
+-- Collects non-null error messages into array
+ARRAY_COMPACT(ARRAY(
+  CASE WHEN condition1 THEN 'error1' END,
+  CASE WHEN condition2 THEN 'error2' END,
+  CASE WHEN condition3 THEN 'error3' END
+)) AS validation_errors
+```
+
+- `CASE WHEN ... THEN ... END` returns NULL when condition is false
+- `ARRAY_COMPACT` removes NULL values from array
+- Result: array of only the errors that occurred

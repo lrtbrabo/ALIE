@@ -75,7 +75,11 @@ This document guides you (Claude) when working on Lakeflow Spark Declarative Pip
 | **Event logs/monitoring** | `kb-lsdp/07-monitoring.md` | https://docs.databricks.com/aws/en/ldp/monitor-event-logs |
 | **Limitations** | `kb-lsdp/08-limitations.md` | https://docs.databricks.com/aws/en/ldp/limitations |
 | **Unity Catalog integration** | `kb-lsdp/08-limitations.md` | https://docs.databricks.com/aws/en/ldp/unity-catalog |
-| **Auto Loader** | `kb-lsdp/02-sql-reference.md` + `kb-lsdp/03-python-reference.md` | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/ |
+| **Auto Loader** | `kb-lsdp/09-autoloader.md` | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/ |
+| **Auto Loader options** | `kb-lsdp/09-autoloader.md` | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/options.html |
+| **Schema inference/evolution** | `kb-lsdp/09-autoloader.md` | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/schema.html |
+| **File detection modes** | `kb-lsdp/09-autoloader.md` | https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/file-detection-modes.html |
+| **GCS ingestion** | `kb-lsdp/09-autoloader.md` | https://docs.databricks.com/gcp/en/ingestion/cloud-object-storage/auto-loader/ |
 
 ### CI/CD Topics
 

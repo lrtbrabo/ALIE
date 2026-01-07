@@ -252,6 +252,7 @@ artifacts:
 sync:
   include:
     - "src/**/*.py"
+    - "src/**/*.sql"        # Include SQL for LSDP pipelines
     - "configs/*.json"
   exclude:
     - "**/__pycache__"
@@ -260,6 +261,140 @@ sync:
   paths:
     - ../shared-lib          # Include files from outside bundle
 ```
+
+## Advanced Target Patterns
+
+### Multi-Environment with Local Development
+
+```yaml
+variables:
+  environment:
+    description: "Environment name (dev, qa, prd)"
+  catalog:
+    default: "my_catalog_${var.environment}"
+  bronze_schema:
+    default: "bronze"
+  silver_schema:
+    default: "silver"
+  gold_schema:
+    default: "gold"
+  volume_path:
+    default: "/Volumes/${var.catalog}/default/raw"
+  service_principal:
+    default: ""
+  schedule_pause_status:
+    default: "PAUSED"
+
+targets:
+  # Local development - personal sandbox
+  local:
+    mode: development
+    workspace:
+      host: https://workspace.cloud.databricks.com
+      root_path: /Users/${workspace.current_user.userName}/.bundle/${bundle.name}/local
+    presets:
+      name_prefix: "${workspace.current_user.short_name}_"
+    variables:
+      environment: "dev"
+      bronze_schema: "bronze_${workspace.current_user.short_name}"
+      silver_schema: "silver_${workspace.current_user.short_name}"
+      gold_schema: "gold_${workspace.current_user.short_name}"
+
+  # Shared dev environment
+  dev:
+    mode: development
+    workspace:
+      host: https://workspace.cloud.databricks.com
+      root_path: /Users/${workspace.current_user.userName}/.bundle/${bundle.name}/dev
+    run_as:
+      service_principal_name: ${var.service_principal}
+    variables:
+      environment: "dev"
+
+  # QA environment
+  qa:
+    mode: development
+    workspace:
+      host: https://workspace.cloud.databricks.com
+      root_path: /Users/${workspace.current_user.userName}/.bundle/${bundle.name}/qa
+    run_as:
+      service_principal_name: ${var.service_principal}
+    presets:
+      tags:
+        environment: qa
+        managed_by: databricks_asset_bundles
+    variables:
+      environment: "qa"
+
+  # Production environment
+  prd:
+    mode: production
+    workspace:
+      host: https://workspace.cloud.databricks.com
+      root_path: /Users/${workspace.current_user.userName}/.bundle/${bundle.name}/prd
+    run_as:
+      service_principal_name: ${var.service_principal}
+    presets:
+      tags:
+        environment: production
+        managed_by: databricks_asset_bundles
+    variables:
+      environment: "prd"
+      schedule_pause_status: "UNPAUSED"  # Only unpause in production
+```
+
+**Key patterns:**
+- `local` target uses `name_prefix` with user short name for isolation
+- Per-user schemas in `local` prevent conflicts between developers
+- `schedule_pause_status` defaults to PAUSED, only UNPAUSED in production
+- `service_principal` variable allows passing SP via `BUNDLE_VAR_service_principal`
+
+## Serverless LSDP Pipeline Resource
+
+```yaml
+resources:
+  pipelines:
+    my_pipeline:
+      name: "my_pipeline_${var.environment}"
+
+      # Pipeline edition (CORE, PRO, or ADVANCED)
+      edition: "ADVANCED"
+
+      # Use serverless compute (recommended)
+      serverless: true
+
+      # Enable Photon acceleration
+      photon: true
+
+      # Unity Catalog settings
+      catalog: "${var.catalog}"
+      schema: "${var.bronze_schema}"  # Default schema
+
+      # SQL/Python source files with globs
+      libraries:
+        - file:
+            path: ../src/bronze/*.sql
+        - file:
+            path: ../src/silver/*.sql
+        - file:
+            path: ../src/gold/*.sql
+
+      # Pass variables to pipeline code
+      configuration:
+        source: "${var.volume_path}"
+        catalog: "${var.catalog}"
+        bronze_schema: "${var.bronze_schema}"
+        silver_schema: "${var.silver_schema}"
+        gold_schema: "${var.gold_schema}"
+        environment: "${var.environment}"
+
+      # Triggered (not continuous)
+      continuous: false
+      development: false
+      channel: "CURRENT"
+```
+
+**Note:** Configuration variables are accessible in SQL as `${variable_name}`
 
 ## Permissions
 

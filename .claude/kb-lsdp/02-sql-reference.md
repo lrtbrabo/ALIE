@@ -166,6 +166,66 @@ SELECT * FROM STREAM read_files("/path/", format => "csv", header => "true")
 SELECT * FROM STREAM read_files("/path/", format => "parquet")
 ```
 
+## Pipeline Configuration Variables
+
+Access variables defined in pipeline `configuration` section:
+
+```sql
+-- Variables from pipeline configuration
+${catalog}          -- Catalog name
+${bronze_schema}    -- Bronze schema name
+${source}           -- Volume path for source data
+
+-- Full table reference pattern
+CREATE OR REFRESH STREAMING TABLE ${catalog}.${bronze_schema}.my_table
+AS SELECT * FROM STREAM read_files("${source}/data", format => "json")
+```
+
+**Setting variables in bundle:**
+```yaml
+resources:
+  pipelines:
+    my_pipeline:
+      configuration:
+        catalog: "my_catalog"
+        bronze_schema: "bronze"
+        source: "/Volumes/catalog/schema/volume/raw"
+```
+
+## Source File Metadata
+
+Track source file for lineage:
+
+```sql
+CREATE OR REFRESH STREAMING TABLE ${catalog}.${bronze_schema}.orders_raw
+AS SELECT
+  *,
+  current_timestamp() AS processing_time,
+  _metadata.file_name AS source_file
+FROM STREAM read_files("${source}/orders", format => "json")
+```
+
+**Available _metadata fields:**
+- `_metadata.file_path` - Full path
+- `_metadata.file_name` - File name only
+- `_metadata.file_size` - Size in bytes
+- `_metadata.file_modification_time` - Last modified timestamp
+
+## Table Properties
+
+```sql
+CREATE OR REFRESH STREAMING TABLE my_table
+TBLPROPERTIES (
+  "quality" = "bronze",                   -- Custom metadata
+  "pipelines.reset.allowed" = false       -- Prevent accidental full refresh
+)
+AS SELECT * FROM STREAM(source)
+```
+
+**Common properties:**
+- `"quality"` - Layer indicator (bronze, silver, gold, quarantine)
+- `"pipelines.reset.allowed"` - Set to `false` for raw ingestion tables
+
 ## Parameters
 
 ```sql

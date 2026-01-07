@@ -93,6 +93,31 @@ COLUMNS * EXCEPT (operation, change_timestamp)
 STORED AS SCD TYPE 1;
 ```
 
+### Complete CDC Example with Variables
+
+```sql
+-- Silver Layer: Customer CDC Processing
+-- Target table for CDC - maintains current state
+CREATE OR REFRESH STREAMING TABLE ${catalog}.${silver_schema}.customers
+  COMMENT "Current state of customers (SCD Type 1)";
+
+-- CDC Flow: Apply changes from bronze to silver
+CREATE FLOW customers_cdc_flow AS
+AUTO CDC INTO ${catalog}.${silver_schema}.customers
+FROM STREAM ${catalog}.${bronze_schema}.customers_clean
+  KEYS (customer_id)
+  APPLY AS DELETE WHEN operation = 'DELETE'
+  SEQUENCE BY timestamp_datetime
+  COLUMNS * EXCEPT (timestamp, _rescued_data, operation, processing_time, source_file, is_valid, validation_errors, timestamp_datetime)
+  STORED AS SCD TYPE 1;
+```
+
+**Key patterns:**
+- Target table created separately with `CREATE OR REFRESH STREAMING TABLE`
+- Flow references source using `STREAM ${catalog}.${schema}.table`
+- `COLUMNS * EXCEPT` excludes metadata and validation columns
+- Use parsed timestamp column (e.g., `timestamp_datetime`) for `SEQUENCE BY`
+
 ### SCD Type 2 (Python)
 
 ```python

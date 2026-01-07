@@ -162,6 +162,44 @@ pipeline_task:
   full_refresh: false
 ```
 
+### Complete LSDP Job Example
+
+```yaml
+resources:
+  jobs:
+    pipeline_job:
+      name: "pipeline_job_${var.environment}"
+
+      email_notifications:
+        on_failure:
+          - team@example.com
+
+      schedule:
+        quartz_cron_expression: "0 0 5 * * ?"  # 5 AM daily
+        timezone_id: "UTC"
+        pause_status: ${var.schedule_pause_status}  # PAUSED in dev, UNPAUSED in prd
+
+      max_concurrent_runs: 1
+
+      tasks:
+        - task_key: refresh_pipeline
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.my_pipeline.id}
+            full_refresh: false
+          timeout_seconds: 7200  # 2 hours
+
+      timeout_seconds: 10800  # 3 hours total
+
+      tags:
+        environment: "${var.environment}"
+        project: "my_project"
+```
+
+**Key patterns:**
+- `${resources.pipelines.my_pipeline.id}` references pipeline defined in same bundle
+- `${var.schedule_pause_status}` allows schedule control per environment
+- Use `full_refresh: false` for incremental updates
+
 ### SQL Task
 
 ```yaml
