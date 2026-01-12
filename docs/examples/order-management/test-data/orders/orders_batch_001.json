@@ -1,5 +1,0 @@
-{"order_id": "ORD001", "customer_id": "C001", "amount": 150.50, "status": "pending", "order_timestamp": "2024-01-15T12:00:00Z", "op": "INSERT"}
-{"order_id": "ORD002", "customer_id": "C002", "amount": 299.99, "status": "completed", "order_timestamp": "2024-01-15T12:30:00Z", "op": "INSERT"}
-{"order_id": "ORD003", "customer_id": "C001", "amount": 75.00, "status": "pending", "order_timestamp": "2024-01-15T13:00:00Z", "op": "INSERT"}
-{"order_id": "ORD001", "customer_id": "C001", "amount": 150.50, "status": "completed", "order_timestamp": "2024-01-15T14:00:00Z", "op": "UPDATE"}
-{"order_id": "ORD004", "customer_id": "C003", "amount": -10.00, "status": "invalid_status", "order_timestamp": "2024-01-15T14:30:00Z", "op": "INSERT"}

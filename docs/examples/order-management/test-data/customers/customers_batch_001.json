@@ -1,4 +1,0 @@
-{"customer_id": "C001", "name": "John Doe", "email": "john@example.com", "updated_at": "2024-01-15T10:30:00Z", "operation": "INSERT"}
-{"customer_id": "C002", "name": "Jane Smith", "email": "jane@example.com", "updated_at": "2024-01-15T10:31:00Z", "operation": "INSERT"}
-{"customer_id": "C003", "name": "Bob Wilson", "email": "bob@example.com", "updated_at": "2024-01-15T10:32:00Z", "operation": "INSERT"}
-{"customer_id": "C001", "name": "John Doe Updated", "email": "john.new@example.com", "updated_at": "2024-01-15T11:00:00Z", "operation": "UPDATE"}
