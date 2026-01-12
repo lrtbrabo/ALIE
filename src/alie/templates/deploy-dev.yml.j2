@@ -29,23 +29,23 @@ jobs:
       - name: Validate bundle
         run: databricks bundle validate -t dev
         env:
-          DATABRICKS_HOST: {% raw %}${{ vars.DATABRICKS_HOST }}{% endraw %}
-          DATABRICKS_CLIENT_ID: {% raw %}${{ vars.DATABRICKS_CLIENT_ID }}{% endraw %}
-          DATABRICKS_CLIENT_SECRET: {% raw %}${{ secrets.DATABRICKS_CLIENT_SECRET }}{% endraw %}
-          BUNDLE_VAR_service_principal: {% raw %}${{ vars.SERVICE_PRINCIPAL_ID }}{% endraw %}
+          DATABRICKS_HOST: ${{"{{"}} vars.DATABRICKS_HOST {{"}}"}}
+          DATABRICKS_CLIENT_ID: ${{"{{"}} vars.DATABRICKS_CLIENT_ID {{"}}"}}
+          DATABRICKS_CLIENT_SECRET: ${{"{{"}} secrets.DATABRICKS_CLIENT_SECRET {{"}}"}}
+          BUNDLE_VAR_service_principal: ${{"{{"}} vars.SERVICE_PRINCIPAL_ID {{"}}"}}
 
       - name: Deploy bundle
         run: databricks bundle deploy -t dev --auto-approve
         env:
-          DATABRICKS_HOST: {% raw %}${{ vars.DATABRICKS_HOST }}{% endraw %}
-          DATABRICKS_CLIENT_ID: {% raw %}${{ vars.DATABRICKS_CLIENT_ID }}{% endraw %}
-          DATABRICKS_CLIENT_SECRET: {% raw %}${{ secrets.DATABRICKS_CLIENT_SECRET }}{% endraw %}
-          BUNDLE_VAR_service_principal: {% raw %}${{ vars.SERVICE_PRINCIPAL_ID }}{% endraw %}
+          DATABRICKS_HOST: ${{"{{"}} vars.DATABRICKS_HOST {{"}}"}}
+          DATABRICKS_CLIENT_ID: ${{"{{"}} vars.DATABRICKS_CLIENT_ID {{"}}"}}
+          DATABRICKS_CLIENT_SECRET: ${{"{{"}} secrets.DATABRICKS_CLIENT_SECRET {{"}}"}}
+          BUNDLE_VAR_service_principal: ${{"{{"}} vars.SERVICE_PRINCIPAL_ID {{"}}"}}
 
       - name: Display deployment summary
         run: databricks bundle summary -t dev
         env:
-          DATABRICKS_HOST: {% raw %}${{ vars.DATABRICKS_HOST }}{% endraw %}
-          DATABRICKS_CLIENT_ID: {% raw %}${{ vars.DATABRICKS_CLIENT_ID }}{% endraw %}
-          DATABRICKS_CLIENT_SECRET: {% raw %}${{ secrets.DATABRICKS_CLIENT_SECRET }}{% endraw %}
-          BUNDLE_VAR_service_principal: {% raw %}${{ vars.SERVICE_PRINCIPAL_ID }}{% endraw %}
+          DATABRICKS_HOST: ${{"{{"}} vars.DATABRICKS_HOST {{"}}"}}
+          DATABRICKS_CLIENT_ID: ${{"{{"}} vars.DATABRICKS_CLIENT_ID {{"}}"}}
+          DATABRICKS_CLIENT_SECRET: ${{"{{"}} secrets.DATABRICKS_CLIENT_SECRET {{"}}"}}
+          BUNDLE_VAR_service_principal: ${{"{{"}} vars.SERVICE_PRINCIPAL_ID {{"}}"}}

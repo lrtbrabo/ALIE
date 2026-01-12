@@ -1,7 +1,7 @@
 # ALIE - Automated Lakehouse Ingestion Engine
 
 A configuration-driven code generator that produces LSDP (Lakeflow Spark Declarative Pipelines) code from YAML configuration files.
-Rede D'Or Sao Luiz
+
 ## Overview
 
 ALIE generates complete Databricks pipelines from simple YAML configuration, including:
@@ -148,7 +148,7 @@ defaults:
   autoloader:
     infer_column_types: true              # Infer types beyond strings
     rescued_data_column: _rescued_data    # Column for unparseable data
-    schema_evolution_mode: addNewColumns  # How to handle new columns
+    schema_evolution_mode: addNewColumns  # addNewColumns | rescue | failOnNewColumns | none
 ```
 
 ### Table Configuration
@@ -163,6 +163,12 @@ tables:
 
     # Optional overrides
     format: parquet                       # Override default format
+
+    # Schema options (choose ONE):
+    # Option 1: Explicit schema (no inference)
+    schema: "customer_id STRING, name STRING, email STRING, amount DECIMAL(10,2), updated_at TIMESTAMP, operation STRING"
+
+    # Option 2: Schema hints (inference + type overrides)
     schema_hints:                         # Type hints for specific columns
       customer_id: STRING
       amount: "DECIMAL(10,2)"
@@ -174,7 +180,7 @@ tables:
           condition: "customer_id IS NOT NULL"
         - name: valid_email
           condition: "email LIKE '%@%'"
-      on_failure: quarantine              # quarantine | drop | warn
+      on_failure: quarantine              # See "Validation Failure Modes" below
 
     # Optional transforms
     transform:
@@ -246,6 +252,68 @@ GCS Source
 └──────────────────────┘
 ```
 
+## Schema Options
+
+ALIE supports three schema modes for Auto Loader ingestion:
+
+### 1. Full Inference (Default)
+When no schema is specified, Auto Loader infers all column types:
+```yaml
+tables:
+  - name: customers
+    source_path: customers/
+    # No schema or schema_hints → full inference
+```
+
+### 2. Explicit Schema (No Inference)
+Define the complete schema upfront for strict typing:
+```yaml
+tables:
+  - name: customers
+    source_path: customers/
+    primary_key: customer_id
+    sequence_by: updated_at
+    operation_column: operation
+    schema: "customer_id STRING, name STRING, amount DECIMAL(10,2), updated_at TIMESTAMP, operation STRING"
+```
+This disables inference entirely (`inferColumnTypes: false`).
+
+**Important:** When using explicit schema, all required columns must be included:
+- `primary_key` column(s)
+- `sequence_by` column
+- `operation_column`
+
+### 3. Schema Hints (Inference + Overrides)
+Let Auto Loader infer most types, but override specific columns:
+```yaml
+tables:
+  - name: customers
+    source_path: customers/
+    schema_hints:
+      customer_id: STRING      # Force STRING instead of inferred type
+      amount: "DECIMAL(10,2)"  # Force DECIMAL precision
+```
+
+**Note:** `schema` and `schema_hints` are mutually exclusive.
+
+## Validation Failure Modes
+
+The `on_failure` option controls what happens to records that fail validation:
+
+| Mode | Behavior |
+|------|----------|
+| `quarantine` | Invalid records are filtered out and saved to a separate `{table}_quarantine` table for review |
+| `drop` | Invalid records are silently filtered out (no quarantine table created) |
+| `warn` | Invalid records flow through to the target table, but data quality warnings are logged |
+
+```yaml
+validation:
+  rules:
+    - name: valid_amount
+      condition: "amount > 0"
+  on_failure: quarantine  # or "drop" or "warn"
+```
+
 ## Soft Delete Handling
 
 ALIE implements soft delete by transforming DELETE operations into updates:
@@ -256,14 +324,20 @@ ALIE implements soft delete by transforming DELETE operations into updates:
 
 ## Python Transforms
 
-For complex transformations, use a Python file:
+For complex transformations beyond SQL expressions, use a Python file:
 
 ```yaml
-transform:
-  python_file: transforms/orders.py
+tables:
+  - name: orders
+    source_path: orders/
+    primary_key: order_id
+    sequence_by: order_timestamp
+    operation_column: operation
+    transform:
+      python_file: transforms/orders.py
 ```
 
-Create the transform function:
+Create the transform function in the specified path:
 
 ```python
 # transforms/orders.py
@@ -271,13 +345,21 @@ from pyspark.sql import DataFrame
 from pyspark.sql.functions import col, when, lit
 
 def transform(df: DataFrame) -> DataFrame:
-    """Transform function receives DataFrame, returns transformed DataFrame."""
+    """Transform function receives DataFrame, returns transformed DataFrame.
+
+    This function is called after reading from the source table and before
+    applying soft delete logic. Add computed columns or modify existing ones.
+    """
     return df.withColumn(
         "order_category",
         when(col("amount") > 1000, lit("high_value"))
         .otherwise(lit("standard"))
     )
 ```
+
+When using Python transforms, ALIE generates:
+1. An intermediate `{table}_transformed` streaming table with the `@dp.table()` decorator
+2. A CDC flow from the intermediate table to the target table
 
 ## Regeneration
 
@@ -300,15 +382,23 @@ Use `--dry-run` to preview changes before generating.
 ### Running Tests
 
 ```bash
-cd alie_generator
 pip install -e ".[dev]"
 pytest
 ```
 
+The test suite includes 91 tests covering:
+
+| Test File | Coverage |
+|-----------|----------|
+| `test_models.py` | Pydantic model validation, schema/hints mutual exclusivity |
+| `test_config.py` | YAML loading, config validation |
+| `test_generator.py` | Code generation, template rendering |
+| `test_integration.py` | End-to-end tests, CLI, idempotency, cross-file consistency |
+
 ### Project Structure
 
 ```
-alie_generator/
+alie/
 ├── pyproject.toml
 ├── src/
 │   └── alie/
@@ -319,9 +409,10 @@ alie_generator/
 │       ├── models.py        # Pydantic models
 │       └── templates/       # Jinja2 templates
 └── tests/
-    ├── test_models.py
-    ├── test_config.py
-    └── test_generator.py
+    ├── test_models.py       # Model validation tests
+    ├── test_config.py       # Config loading tests
+    ├── test_generator.py    # Generation tests
+    └── test_integration.py  # Integration & CLI tests
 ```
 
 ## License

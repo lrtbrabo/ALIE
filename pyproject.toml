@@ -57,6 +57,16 @@ Repository = "https://github.com/your-org/alie-generator"
 [tool.hatch.build.targets.wheel]
 packages = ["src/alie"]
 
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/README.md",
+    "/pyproject.toml",
+]
+
+# Hatchling includes all files in packages by default, including templates/*.j2
+
 [tool.ruff]
 line-length = 100
 target-version = "py39"

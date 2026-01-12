@@ -3,7 +3,11 @@
 
 -- Target table for CDC
 CREATE OR REFRESH STREAMING TABLE ${catalog}.${schema}.{{ table.name }}
-  COMMENT "Current state of {{ table.name }} (SCD Type 1 with soft delete)";
+  COMMENT "Current state of {{ table.name }} (SCD Type 1 with soft delete)"
+{%- if table.has_validation and validation.on_failure == "warn" %}
+  -- Data quality expectation: warn on invalid records (on_failure: warn)
+  EXPECT (is_valid = true) ON VIOLATION WARN
+{%- endif %};
 
 -- CDC Flow: Transform DELETE to soft delete, then apply changes
 CREATE FLOW {{ table.name }}_cdc_flow AS
@@ -28,7 +32,9 @@ FROM (
     END AS {{ soft_delete.timestamp_column }}
 {%- if table.has_validation %}
   FROM STREAM ${catalog}.${raw_schema}.{{ table.name }}_validated
+{%- if validation.on_failure != "warn" %}
   WHERE is_valid = true
+{%- endif %}
 {%- else %}
   FROM STREAM ${catalog}.${raw_schema}.{{ table.name }}_raw
 {%- endif %}

@@ -100,7 +100,7 @@ class TestTableConfig:
             sequence_by="updated_at",
         )
         assert config.name == "customers"
-        assert config.format == "json"
+        assert config.format is None  # None means use defaults.format
         assert config.operation_column == "operation"
 
     def test_primary_key_as_list(self):
@@ -190,6 +190,95 @@ class TestTableConfig:
             ),
         )
         assert config_with.has_validation is True
+
+    def test_explicit_schema(self):
+        """Test table with explicit schema definition."""
+        config = TableConfig(
+            name="transactions",
+            source_path="transactions/",
+            primary_key="transaction_id",
+            sequence_by="created_at",
+            operation_column="operation",
+            schema="transaction_id STRING, amount DECIMAL(10,2), created_at TIMESTAMP, operation STRING",
+        )
+        assert config.schema == "transaction_id STRING, amount DECIMAL(10,2), created_at TIMESTAMP, operation STRING"
+        assert config.has_explicit_schema is True
+        assert config.schema_hints is None
+
+    def test_no_explicit_schema(self):
+        """Test table without explicit schema uses inference."""
+        config = TableConfig(
+            name="data",
+            source_path="data/",
+            primary_key="id",
+            sequence_by="ts",
+        )
+        assert config.schema is None
+        assert config.has_explicit_schema is False
+
+    def test_schema_and_schema_hints_mutually_exclusive(self):
+        """Test that schema and schema_hints cannot be used together."""
+        with pytest.raises(ValidationError) as exc_info:
+            TableConfig(
+                name="data",
+                source_path="data/",
+                primary_key="id",
+                sequence_by="ts",
+                schema="id STRING, value INT",
+                schema_hints={"id": "STRING"},
+            )
+        assert "Cannot specify both 'schema' and 'schema_hints'" in str(exc_info.value)
+
+    def test_schema_validation_empty(self):
+        """Test that empty schema raises error."""
+        with pytest.raises(ValidationError) as exc_info:
+            TableConfig(
+                name="data",
+                source_path="data/",
+                primary_key="id",
+                sequence_by="ts",
+                schema="   ",
+            )
+        assert "Schema cannot be empty" in str(exc_info.value)
+
+    def test_schema_validation_invalid_format(self):
+        """Test that invalid schema format raises error."""
+        with pytest.raises(ValidationError) as exc_info:
+            TableConfig(
+                name="data",
+                source_path="data/",
+                primary_key="id",
+                sequence_by="ts",
+                schema="just_a_column_name",  # Missing type
+            )
+        assert "Invalid schema format" in str(exc_info.value)
+
+    def test_schema_validation_invalid_column_name(self):
+        """Test that invalid column name in schema raises error."""
+        with pytest.raises(ValidationError) as exc_info:
+            TableConfig(
+                name="data",
+                source_path="data/",
+                primary_key="id",
+                sequence_by="ts",
+                schema="123invalid STRING, value INT",  # Invalid column name
+            )
+        assert "Invalid column name in schema" in str(exc_info.value)
+
+    def test_schema_with_complex_types(self):
+        """Test schema with complex Spark types."""
+        config = TableConfig(
+            name="events",
+            source_path="events/",
+            primary_key="event_id",
+            sequence_by="event_time",
+            operation_column="operation",
+            schema="event_id STRING, event_time TIMESTAMP, operation STRING, payload STRUCT<key:STRING,value:INT>, tags ARRAY<STRING>, metadata MAP<STRING,STRING>",
+        )
+        assert config.has_explicit_schema is True
+        assert "STRUCT<" in config.schema
+        assert "ARRAY<" in config.schema
+        assert "MAP<" in config.schema
 
 
 class TestTransformConfig:

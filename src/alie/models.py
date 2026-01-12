@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -113,8 +113,8 @@ class ValidationConfig(BaseModel):
 class TransformConfig(BaseModel):
     """Configuration for data transformations."""
 
-    expressions: dict[str, str] | None = None
-    python_file: str | None = None
+    expressions: Optional[Dict[str, str]] = None
+    python_file: Optional[str] = None
 
     @model_validator(mode="after")
     def validate_transform_options(self) -> "TransformConfig":
@@ -126,7 +126,7 @@ class TransformConfig(BaseModel):
 
     @field_validator("expressions")
     @classmethod
-    def validate_expressions(cls, v: dict[str, str] | None) -> dict[str, str] | None:
+    def validate_expressions(cls, v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
         if v:
             for col_name in v:
                 if not is_valid_sql_identifier(col_name):
@@ -139,14 +139,124 @@ class TableConfig(BaseModel):
 
     name: str
     source_path: str
-    primary_key: str | list[str]
+    primary_key: Union[str, List[str]]
     sequence_by: str
     operation_column: str = "operation"
-    format: str = "json"
-    schema_hints: dict[str, str] | None = None
-    validation: ValidationConfig | None = None
-    transform: TransformConfig | None = None
-    soft_delete: SoftDeleteConfig | None = None
+    format: Optional[str] = None  # None means use defaults.format
+    schema: Optional[str] = None
+    schema_hints: Optional[Dict[str, str]] = None
+    validation: Optional[ValidationConfig] = None
+    transform: Optional[TransformConfig] = None
+    soft_delete: Optional[SoftDeleteConfig] = None
+
+    @model_validator(mode="after")
+    def validate_schema_options(self) -> "TableConfig":
+        """Ensure schema and schema_hints are mutually exclusive, and validate required columns."""
+        if self.schema and self.schema_hints:
+            raise ValueError(
+                "Cannot specify both 'schema' and 'schema_hints'. "
+                "Use 'schema' for full schema definition or 'schema_hints' for type overrides."
+            )
+
+        # If explicit schema is provided, validate that required columns exist
+        if self.schema:
+            schema_columns = self._extract_schema_columns(self.schema)
+
+            # Check primary key columns
+            pk_columns = [self.primary_key] if isinstance(self.primary_key, str) else self.primary_key
+            for pk in pk_columns:
+                if pk not in schema_columns:
+                    raise ValueError(
+                        f"Primary key column '{pk}' not found in schema. "
+                        f"Schema columns: {', '.join(sorted(schema_columns))}"
+                    )
+
+            # Check sequence_by column
+            if self.sequence_by not in schema_columns:
+                raise ValueError(
+                    f"sequence_by column '{self.sequence_by}' not found in schema. "
+                    f"Schema columns: {', '.join(sorted(schema_columns))}"
+                )
+
+            # Check operation_column
+            if self.operation_column not in schema_columns:
+                raise ValueError(
+                    f"operation_column '{self.operation_column}' not found in schema. "
+                    f"Schema columns: {', '.join(sorted(schema_columns))}"
+                )
+
+        return self
+
+    @staticmethod
+    def _extract_schema_columns(schema: str) -> set[str]:
+        """Extract column names from a schema DDL string."""
+        columns = set()
+        current = ""
+        depth = 0
+        for char in schema:
+            if char in "(<":
+                depth += 1
+                current += char
+            elif char in ")>":
+                depth -= 1
+                current += char
+            elif char == "," and depth == 0:
+                if current.strip():
+                    col_name = current.strip().split()[0]
+                    columns.add(col_name)
+                current = ""
+            else:
+                current += char
+        if current.strip():
+            col_name = current.strip().split()[0]
+            columns.add(col_name)
+        return columns
+
+    @field_validator("schema")
+    @classmethod
+    def validate_schema(cls, v: Optional[str]) -> Optional[str]:
+        """Validate schema DDL string format."""
+        if v is None:
+            return v
+
+        # Basic validation: should contain at least one column definition
+        v = v.strip()
+        if not v:
+            raise ValueError("Schema cannot be empty")
+
+        # Split on commas, but respect nested structures (parentheses and angle brackets)
+        # e.g., "id STRING, amount DECIMAL(10,2), data STRUCT<a:INT,b:STRING>"
+        parts = []
+        current = ""
+        depth = 0
+        for char in v:
+            if char in "(<":
+                depth += 1
+                current += char
+            elif char in ")>":
+                depth -= 1
+                current += char
+            elif char == "," and depth == 0:
+                parts.append(current.strip())
+                current = ""
+            else:
+                current += char
+        if current.strip():
+            parts.append(current.strip())
+
+        # Validate each column definition
+        for part in parts:
+            tokens = part.split()
+            if len(tokens) < 2:
+                raise ValueError(
+                    f"Invalid schema format: '{part}'. "
+                    "Expected 'column_name TYPE' format (e.g., 'id STRING, amount DECIMAL(10,2)')"
+                )
+            col_name = tokens[0]
+            if not is_valid_sql_identifier(col_name):
+                raise ValueError(f"Invalid column name in schema: '{col_name}'")
+
+        return v
 
     @field_validator("name")
     @classmethod
@@ -157,7 +267,9 @@ class TableConfig(BaseModel):
 
     @field_validator("format")
     @classmethod
-    def validate_format(cls, v: str) -> str:
+    def validate_format(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
         if v.lower() not in VALID_FORMATS:
             raise ValueError(
                 f"Invalid format '{v}'. Must be one of: {', '.join(sorted(VALID_FORMATS))}"
@@ -166,7 +278,7 @@ class TableConfig(BaseModel):
 
     @field_validator("primary_key")
     @classmethod
-    def validate_primary_key(cls, v: str | list[str]) -> str | list[str]:
+    def validate_primary_key(cls, v: Union[str, List[str]]) -> Union[str, List[str]]:
         keys = [v] if isinstance(v, str) else v
         for key in keys:
             if not is_valid_sql_identifier(key):
@@ -182,7 +294,7 @@ class TableConfig(BaseModel):
 
     @field_validator("schema_hints")
     @classmethod
-    def validate_schema_hints(cls, v: dict[str, str] | None) -> dict[str, str] | None:
+    def validate_schema_hints(cls, v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
         if v:
             for col_name, col_type in v.items():
                 if not is_valid_sql_identifier(col_name):
@@ -214,6 +326,11 @@ class TableConfig(BaseModel):
     def uses_python_transform(self) -> bool:
         """Check if table uses Python transform file."""
         return self.transform is not None and self.transform.python_file is not None
+
+    @property
+    def has_explicit_schema(self) -> bool:
+        """Check if table has an explicit schema defined (no inference)."""
+        return self.schema is not None
 
 
 class DefaultsConfig(BaseModel):
@@ -294,7 +411,7 @@ class AlieConfig(BaseModel):
 
         return v
 
-    def get_table(self, name: str) -> TableConfig | None:
+    def get_table(self, name: str) -> Optional[TableConfig]:
         """Get table configuration by name."""
         for table in self.tables:
             if table.name == name:
@@ -306,8 +423,8 @@ class AlieConfig(BaseModel):
         # Create a copy with defaults applied
         data = table.model_dump()
 
-        # Apply format default if not specified
-        if data.get("format") == "json" and table.format == "json":
+        # Apply format default only if not explicitly specified
+        if data.get("format") is None:
             data["format"] = self.defaults.format
 
         # Apply soft_delete default if not specified

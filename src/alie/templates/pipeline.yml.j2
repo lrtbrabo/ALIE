@@ -23,16 +23,16 @@ resources:
       libraries:
         - file:
             path: ../src/bronze/
-{%- if has_validation %}
+{% if has_validation %}
         - file:
             path: ../src/validation/
-{%- endif %}
+{% endif %}
         - file:
             path: ../src/silver/
-{%- if has_python_transforms %}
+{% if has_python_transforms %}
         - file:
             path: ../src/transforms/
-{%- endif %}
+{% endif %}
 
       # Pass variables to pipeline code
       configuration:

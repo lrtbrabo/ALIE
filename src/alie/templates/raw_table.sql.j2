@@ -13,11 +13,12 @@ AS SELECT
 FROM STREAM read_files(
   "${source_bucket}/{{ table.source_path }}",
   format => "{{ table.format }}"
+{%- if table.schema %},
+  schema => "{{ table.schema }}",
+  inferColumnTypes => "false"
+{%- else %}
 {%- if autoloader.infer_column_types %},
   inferColumnTypes => "true"
-{%- endif %}
-{%- if autoloader.rescued_data_column %},
-  rescuedDataColumn => "{{ autoloader.rescued_data_column }}"
 {%- endif %}
 {%- if table.schema_hints %}
 {%- set hints = [] %}
@@ -25,5 +26,12 @@ FROM STREAM read_files(
 {%- set _ = hints.append(col ~ " " ~ type) %}
 {%- endfor %},
   schemaHints => "{{ hints | join(', ') }}"
+{%- endif %}
+{%- endif %}
+{%- if autoloader.schema_evolution_mode and autoloader.schema_evolution_mode != "none" %},
+  schemaEvolutionMode => "{{ autoloader.schema_evolution_mode }}"
+{%- endif %}
+{%- if autoloader.rescued_data_column %},
+  rescuedDataColumn => "{{ autoloader.rescued_data_column }}"
 {%- endif %}
 );

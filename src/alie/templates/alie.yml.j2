@@ -21,12 +21,20 @@ defaults:
     schema_evolution_mode: addNewColumns    # How to handle new columns
 
 tables:
-  # Example table - minimal configuration
+  # Example table - minimal configuration (schema inferred)
   - name: customers
     source_path: customers/                 # Relative to source_bucket
     primary_key: customer_id                # Primary key column(s)
     sequence_by: updated_at                 # Ordering column for CDC
     operation_column: operation             # Column with INSERT/UPDATE/DELETE
+
+  # Example table - with explicit schema (no inference)
+  # - name: transactions
+  #   source_path: transactions/
+  #   primary_key: transaction_id
+  #   sequence_by: created_at
+  #   operation_column: operation
+  #   schema: "transaction_id STRING, amount DECIMAL(10,2), currency STRING, status STRING, created_at TIMESTAMP, operation STRING"
 
   # Example table - with validation
   # - name: orders

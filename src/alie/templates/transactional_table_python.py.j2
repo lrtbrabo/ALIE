@@ -5,51 +5,38 @@ from pyspark import pipelines as dp
 from pyspark.sql.functions import col, when, current_timestamp, coalesce, lit
 
 # Import user's transform function
-from transforms.{{ table.transform.python_file | replace('.py', '') | replace('transforms/', '') }} import transform
+{% set transform_module = table.transform.python_file | replace('.py', '') | replace('/', '.') %}
+{% if transform_module.startswith('transforms.') %}
+from {{ transform_module }} import transform
+{% else %}
+from transforms.{{ transform_module }} import transform
+{% endif %}
 
 
-# Create target table
-dp.create_streaming_table(
-    name="${catalog}.${schema}.{{ table.name }}",
-    comment="Current state of {{ table.name }} (SCD Type 1 with soft delete)"
+# Intermediate streaming table with transforms applied
+{% if table.has_validation and validation.on_failure == "warn" %}
+@dp.expect("valid_records", "is_valid = true")  # Warn on invalid records
+{% endif %}
+@dp.table(
+    name="${catalog}.${raw_schema}.{{ table.name }}_transformed",
+    comment="Intermediate table with user transforms and soft delete logic applied"
 )
-
-
-# CDC flow with Python transform
-dp.create_auto_cdc_flow(
-    target="${catalog}.${schema}.{{ table.name }}",
-    source=_transform_and_prepare(),
-    keys={{ table.primary_key_list }},
-    sequence_by=col("{{ table.sequence_by }}"),
-    stored_as_scd_type=1,
-    except_column_list=[
-        "{{ autoloader.rescued_data_column }}",
-        "processing_time",
-        "source_file",
-        "source_path",
-{%- if table.has_validation %}
-        "is_valid",
-        "validation_errors",
-{%- endif %}
-        "{{ table.operation_column }}"
-    ]
-)
-
-
-def _transform_and_prepare():
-    """Read, filter, transform, and apply soft delete logic."""
-    # Read from source
-{%- if table.has_validation %}
+def {{ table.name }}_transformed():
+    """Read source, apply transforms, and prepare for CDC."""
+    # Read from source table
+{% if table.has_validation %}
     df = spark.readStream.table("${catalog}.${raw_schema}.{{ table.name }}_validated")
+{% if validation.on_failure != "warn" %}
     df = df.filter("is_valid = true")
-{%- else %}
+{% endif %}
+{% else %}
     df = spark.readStream.table("${catalog}.${raw_schema}.{{ table.name }}_raw")
-{%- endif %}
+{% endif %}
 
-    # Apply user transform
+    # Apply user-defined transform
     df = transform(df)
 
-    # Apply soft delete logic
+    # Apply soft delete logic: transform DELETE operations
     df = df.withColumn(
         "{{ soft_delete.column }}",
         when(col("{{ table.operation_column }}") == "DELETE", lit(True))
@@ -61,3 +48,31 @@ def _transform_and_prepare():
     )
 
     return df
+
+
+# Target table for CDC
+dp.create_streaming_table(
+    name="${catalog}.${schema}.{{ table.name }}",
+    comment="Current state of {{ table.name }} (SCD Type 1 with soft delete)"
+)
+
+
+# CDC Flow: Apply changes from transformed intermediate table
+dp.create_auto_cdc_flow(
+    target="${catalog}.${schema}.{{ table.name }}",
+    source="${catalog}.${raw_schema}.{{ table.name }}_transformed",
+    keys={{ table.primary_key_list }},
+    sequence_by=col("{{ table.sequence_by }}"),
+    stored_as_scd_type=1,
+    except_column_list=[
+        "{{ autoloader.rescued_data_column }}",
+        "processing_time",
+        "source_file",
+        "source_path",
+{% if table.has_validation %}
+        "is_valid",
+        "validation_errors",
+{% endif %}
+        "{{ table.operation_column }}"
+    ]
+)

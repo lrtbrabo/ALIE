@@ -186,6 +186,58 @@ class TestGenerator:
         assert "valid_id" in content
         assert "valid_email" in content
 
+    def test_generate_raw_table_with_explicit_schema(self, tmp_path: Path):
+        """Test that explicit schema generates correct SQL with no inference."""
+        config_content = dedent("""
+            project:
+              name: test_project
+              catalog: my_catalog
+              schema: ingestion
+              source_bucket: gs://my-bucket/data/
+
+            tables:
+              - name: transactions
+                source_path: transactions/
+                primary_key: transaction_id
+                sequence_by: created_at
+                operation_column: operation
+                schema: "transaction_id STRING, amount DECIMAL(10,2), status STRING, created_at TIMESTAMP, operation STRING"
+        """)
+        config_file = tmp_path / "alie.yml"
+        config_file.write_text(config_content)
+
+        config = load_config(config_file)
+        generator = Generator(config, tmp_path)
+        result = generator.generate()
+
+        # Find raw table content
+        raw_file = next(f for f in result.files if "transactions_raw.sql" in f.path)
+        content = raw_file.content
+
+        # Check explicit schema is used
+        assert 'schema => "transaction_id STRING, amount DECIMAL(10,2), status STRING, created_at TIMESTAMP, operation STRING"' in content
+        assert 'inferColumnTypes => "false"' in content
+        # Should NOT have schemaHints when explicit schema is used
+        assert "schemaHints" not in content
+
+    def test_generate_raw_table_with_inference(self, tmp_path: Path, minimal_config_content: str):
+        """Test that inference mode generates correct SQL with inferColumnTypes."""
+        config_file = tmp_path / "alie.yml"
+        config_file.write_text(minimal_config_content)
+
+        config = load_config(config_file)
+        generator = Generator(config, tmp_path)
+        result = generator.generate()
+
+        # Find raw table content
+        raw_file = next(f for f in result.files if "customers_raw.sql" in f.path)
+        content = raw_file.content
+
+        # Check inference mode is used
+        assert 'inferColumnTypes => "true"' in content
+        # Should NOT have explicit schema
+        assert 'schema =>' not in content
+
 
 class TestGenerateProject:
     """Tests for generate_project function."""
