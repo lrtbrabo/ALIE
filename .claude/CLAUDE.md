@@ -6,6 +6,129 @@ This document guides you (Claude) when working on Lakeflow Spark Declarative Pip
 
 ---
 
+## ALIE Repository Guidelines
+
+### Project Overview
+
+ALIE (Automated Lakehouse Ingestion Engine) is a YAML-driven code generator for LSDP pipelines. It generates SQL notebooks from configuration files.
+
+**Repository:** https://github.com/lrtbrabo/ALIE
+
+### Project Structure
+
+```
+ALIE/
+├── src/alie/                    # Main package
+│   ├── __init__.py              # Version defined here
+│   ├── cli.py                   # Click CLI commands
+│   ├── generator.py             # Code generation logic
+│   ├── models.py                # Pydantic models for config
+│   └── templates/               # Jinja2 SQL templates
+│       ├── raw_table.sql.j2
+│       ├── cdc_table.sql.j2
+│       └── ...
+├── tests/                       # pytest tests
+├── docs/examples/               # Sample ALIE projects
+├── .github/
+│   ├── workflows/
+│   │   ├── ci.yml               # Lint + Test + Build
+│   │   └── release.yml          # Build + Upload to GitHub Release
+│   └── dependabot.yml           # Automated dependency updates
+└── pyproject.toml               # Project config (version here too)
+```
+
+### CI/CD Workflows
+
+#### CI Workflow (`ci.yml`)
+Triggers on: push to `main`, `qa`, `dev` branches and all PRs
+
+| Job | Purpose |
+|-----|---------|
+| Lint & Type Check | Ruff linter, Ruff formatter, MyPy |
+| Test | pytest on Python 3.9, 3.10, 3.11, 3.12 |
+| Build | Build wheel and sdist, upload as artifacts |
+
+#### Release Workflow (`release.yml`)
+Triggers on: push of `v*` tags
+
+- Builds wheel (`.whl`) and source distribution (`.tar.gz`)
+- Uploads artifacts to GitHub Release for download
+- No PyPI publishing (install from GitHub directly)
+
+### Version Management
+
+**IMPORTANT:** Version must be updated in TWO places:
+1. `pyproject.toml` → `version = "X.Y.Z"`
+2. `src/alie/__init__.py` → `__version__ = "X.Y.Z"`
+
+### Creating a Release
+
+```bash
+# 1. Update version in both files
+# pyproject.toml: version = "X.Y.Z"
+# src/alie/__init__.py: __version__ = "X.Y.Z"
+
+# 2. Commit the version bump
+git add pyproject.toml src/alie/__init__.py
+git commit -m "Bump version to X.Y.Z"
+
+# 3. Create and push tag
+git tag vX.Y.Z
+git push && git push origin vX.Y.Z
+
+# 4. Create GitHub release with notes
+gh release create vX.Y.Z --title "vX.Y.Z" --notes "Release notes here"
+```
+
+The release workflow will automatically build and attach `.whl` and `.tar.gz` files.
+
+### Installation Methods
+
+**From GitHub (requires internet):**
+```bash
+pip install git+https://github.com/lrtbrabo/ALIE.git
+pip install git+https://github.com/lrtbrabo/ALIE.git@vX.Y.Z  # specific version
+```
+
+**For air-gapped Databricks environments:**
+1. Download `.whl` from GitHub Releases
+2. Upload to Databricks Volumes or DBFS
+3. Install: `%pip install /Volumes/path/to/alie_generator-X.Y.Z-py3-none-any.whl`
+
+### Running Tests Locally
+
+```bash
+# Install dev dependencies
+pip install -e ".[dev]"
+
+# Run tests
+pytest tests/ -v
+
+# Run linting
+ruff check src/ tests/
+ruff format --check src/ tests/
+
+# Run type checking
+mypy src/alie/
+```
+
+### Key Technical Notes
+
+1. **Pydantic v2** - Uses modern Pydantic with `Field(alias="...")` for YAML field mapping
+2. **Python 3.9+** - Supports Python 3.9 through 3.12
+3. **Type Annotations** - Uses modern syntax (`dict[str, str]` not `Dict[str, str]`) with `eval_type_backport` for 3.9 compatibility
+4. **Templates** - Jinja2 templates in `src/alie/templates/` generate SQL code
+
+### Common Issues
+
+| Issue | Solution |
+|-------|----------|
+| `schema` field conflict | Use `table_schema` with `Field(alias="schema")` |
+| Python 3.9 type errors | Ensure `eval_type_backport` is in dependencies |
+| Release workflow fails | Check `permissions: contents: write` in workflow |
+
+---
+
 ## Information Lookup Protocol
 
 ### Priority Order
