@@ -4,5 +4,5 @@ A configuration-driven framework that generates LSDP (Lakeflow Spark Declarative
 code from YAML configuration files.
 """
 
-__version__ = "0.2.2"
+__version__ = "0.2.3"
 __all__ = ["__version__"]
