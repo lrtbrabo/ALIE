@@ -13,8 +13,8 @@ AS SELECT
 FROM STREAM read_files(
   "${source_bucket}/{{ table.source_path }}",
   format => "{{ table.format }}"
-{%- if table.schema %},
-  schema => "{{ table.schema }}",
+{%- if table.table_schema %},
+  schema => "{{ table.table_schema }}",
   inferColumnTypes => "false"
 {%- else %}
 {%- if autoloader.infer_column_types %},

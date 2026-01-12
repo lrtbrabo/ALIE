@@ -201,7 +201,7 @@ class TestTableConfig:
             schema="transaction_id STRING, amount DECIMAL(10,2), created_at TIMESTAMP, operation STRING",
         )
         assert (
-            config.schema
+            config.table_schema
             == "transaction_id STRING, amount DECIMAL(10,2), created_at TIMESTAMP, operation STRING"
         )
         assert config.has_explicit_schema is True
@@ -215,7 +215,7 @@ class TestTableConfig:
             primary_key="id",
             sequence_by="ts",
         )
-        assert config.schema is None
+        assert config.table_schema is None
         assert config.has_explicit_schema is False
 
     def test_schema_and_schema_hints_mutually_exclusive(self):
@@ -278,9 +278,9 @@ class TestTableConfig:
             schema="event_id STRING, event_time TIMESTAMP, operation STRING, payload STRUCT<key:STRING,value:INT>, tags ARRAY<STRING>, metadata MAP<STRING,STRING>",
         )
         assert config.has_explicit_schema is True
-        assert "STRUCT<" in config.schema
-        assert "ARRAY<" in config.schema
-        assert "MAP<" in config.schema
+        assert "STRUCT<" in config.table_schema
+        assert "ARRAY<" in config.table_schema
+        assert "MAP<" in config.table_schema
 
 
 class TestTransformConfig:

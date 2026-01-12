@@ -142,7 +142,7 @@ class TableConfig(BaseModel):
     sequence_by: str
     operation_column: str = "operation"
     format: str | None = None  # None means use defaults.format
-    schema: str | None = None
+    table_schema: str | None = Field(default=None, alias="schema")
     schema_hints: dict[str, str] | None = None
     validation: ValidationConfig | None = None
     transform: TransformConfig | None = None
@@ -151,15 +151,15 @@ class TableConfig(BaseModel):
     @model_validator(mode="after")
     def validate_schema_options(self) -> TableConfig:
         """Ensure schema and schema_hints are mutually exclusive, and validate required columns."""
-        if self.schema and self.schema_hints:
+        if self.table_schema and self.schema_hints:
             raise ValueError(
                 "Cannot specify both 'schema' and 'schema_hints'. "
                 "Use 'schema' for full schema definition or 'schema_hints' for type overrides."
             )
 
         # If explicit schema is provided, validate that required columns exist
-        if self.schema:
-            schema_columns = self._extract_schema_columns(self.schema)
+        if self.table_schema:
+            schema_columns = self._extract_schema_columns(self.table_schema)
 
             # Check primary key columns
             pk_columns = (
@@ -213,9 +213,9 @@ class TableConfig(BaseModel):
             columns.add(col_name)
         return columns
 
-    @field_validator("schema")
+    @field_validator("table_schema")
     @classmethod
-    def validate_schema(cls, v: str | None) -> str | None:
+    def validate_table_schema(cls, v: str | None) -> str | None:
         """Validate schema DDL string format."""
         if v is None:
             return v
@@ -331,7 +331,9 @@ class TableConfig(BaseModel):
     @property
     def has_explicit_schema(self) -> bool:
         """Check if table has an explicit schema defined (no inference)."""
-        return self.schema is not None
+        return self.table_schema is not None
+
+    model_config = {"populate_by_name": True}
 
 
 class DefaultsConfig(BaseModel):
@@ -405,6 +407,7 @@ class ProjectConfig(BaseModel):
             raise ValueError("Either 'source_path' or 'source_bucket' must be specified")
 
         path = self.source_path
+        assert path is not None  # Guaranteed by check above
         valid_prefixes = (
             "/Volumes/",  # Unity Catalog Volumes (preferred, cloud-agnostic)
             "gs://",  # Google Cloud Storage
