@@ -2,531 +2,330 @@
 
 ## Project Overview
 
-ALIE is a **configuration-driven ingestion framework** that generates LSDP (Lakeflow Spark Declarative Pipelines) code from YAML configuration files. It provides a standardized abstraction layer for data ingestion, designed for organizations with scattered data systems across multiple microservices.
-
-### Project Location
-
-**IMPORTANT**: The ALIE generator package must be created **outside** the `.claude/` folder.
-
-```
-/Users/lucas.brabo/Desktop/ALIE/
-├── .claude/                    # Knowledge base and documentation (DO NOT put code here)
-│   ├── init.md                 # This specification file
-│   ├── CLAUDE.md               # Agent instructions
-│   ├── kb-lsdp/                # LSDP knowledge base
-│   ├── kb-cicd/                # CI/CD knowledge base
-│   └── URL_REFERENCE.md        # Documentation URLs
-│
-├── alie_generator/             # ← GENERATOR PACKAGE GOES HERE
-│   ├── pyproject.toml          # Package configuration
-│   ├── src/
-│   │   └── alie/
-│   │       ├── __init__.py
-│   │       ├── cli.py          # CLI commands
-│   │       ├── config.py       # YAML parser and validation
-│   │       ├── generator.py    # Code generation logic
-│   │       └── templates/      # Jinja2 templates
-│   └── tests/
-│       └── ...
-│
-└── README.md                   # Project overview
-```
-
-The `.claude/` folder contains:
-- Knowledge bases for the AI agent
-- This specification document
-- Reference documentation
-
-The `alie_generator/` folder will contain:
-- The pip-installable Python package
-- CLI implementation
-- Template files for code generation
-- Unit tests
+ALIE is a **configuration-driven code generator** that produces LSDP (Lakeflow Spark Declarative Pipelines) code from YAML configuration files. It provides a standardized abstraction layer for data ingestion into Databricks Lakehouses.
 
 ### Core Principles
 
 1. **Configuration over code**: Users define tables in YAML, generator produces pipeline code
 2. **Code generation pattern**: Generated code is committed to git, enabling version control and review
-3. **GCS-only ingestion**: All sources are Google Cloud Storage using Auto Loader
-4. **Minimal physical layers**: Only raw + transactional tables (+ quarantine when validation enabled)
+3. **Cloud-agnostic storage**: Supports Unity Catalog Volumes (recommended), GCS, S3, Azure Blob/ADLS
+4. **Minimal physical layers**: Raw + transactional tables (+ validation/quarantine when enabled)
 5. **Central distribution**: Generator is a pip-installable package
 
 ---
 
-## Architecture
-
-### Data Flow
+## Project Structure
 
 ```
-GCS Source
-    │
-    ▼
-┌─────────────────────────────────────────────────────────────┐
-│ STREAMING TABLE: {table}_raw                                │
-│ - Auto Loader ingestion from GCS                            │
-│ - Adds: processing_time, source_file, source_path           │
-│ - TBLPROPERTIES: pipelines.reset.allowed = false            │
-└─────────────────────────────────────────────────────────────┘
-    │
-    ▼
-┌─────────────────────────────────────────────────────────────┐
-│ [LOGICAL STEP: Validation Filter]                           │
-│ - Optional, configured per table                            │
-│ - Computes is_valid flag and validation_errors array        │
-│ - Splits into valid (→ transactional) and invalid (→ quar.) │
-└─────────────────────────────────────────────────────────────┘
-    │                               │
-    │ (valid records)               │ (invalid records)
-    ▼                               ▼
-┌──────────────────────┐    ┌─────────────────────────────────┐
-│ [LOGICAL STEP:       │    │ STREAMING TABLE: {table}_quar.  │
-│  Transform]          │    │ - Only created if validation on │
-│ - Optional           │    │ - Includes validation_errors    │
-│ - SQL expr or Python │    │ - quarantined_at timestamp      │
-└──────────────────────┘    └─────────────────────────────────┘
-    │
-    ▼
-┌─────────────────────────────────────────────────────────────┐
-│ STREAMING TABLE: {table} (transactional)                    │
-│ - CDC with SCD Type 1                                       │
-│ - Soft delete: is_deleted, deleted_at columns               │
-│ - Final clean data for consumption                          │
-└─────────────────────────────────────────────────────────────┘
+/Users/lucas.brabo/Desktop/ALIE/
+├── .claude/                        # Knowledge base and documentation
+│   ├── init.md                     # This specification file
+│   ├── CLAUDE.md                   # Agent instructions
+│   ├── kb-lsdp/                    # LSDP knowledge base
+│   ├── kb-cicd/                    # CI/CD knowledge base
+│   └── URL_REFERENCE.md            # Documentation URLs
+│
+├── src/
+│   └── alie/
+│       ├── __init__.py             # Package version
+│       ├── cli.py                  # CLI commands (Click)
+│       ├── config.py               # YAML loading and validation
+│       ├── generator.py            # Code generation logic
+│       ├── models.py               # Pydantic models
+│       └── templates/              # Jinja2 templates
+│           ├── databricks.yml.j2
+│           ├── pipeline.yml.j2
+│           ├── job.yml.j2
+│           ├── raw_table.sql.j2
+│           ├── validated_table.sql.j2
+│           ├── quarantine_table.sql.j2
+│           ├── transactional_table.sql.j2
+│           ├── python_transform.py.j2
+│           ├── alie_template.yml.j2
+│           └── github_workflows/
+│               ├── validate.yml.j2
+│               ├── deploy-dev.yml.j2
+│               └── deploy-prod.yml.j2
+│
+├── tests/
+│   ├── test_models.py              # Pydantic model validation (40 tests)
+│   ├── test_config.py              # YAML loading tests (18 tests)
+│   ├── test_generator.py           # Code generation tests (27 tests)
+│   └── test_integration.py         # End-to-end tests (31 tests)
+│
+├── docs/
+│   └── CONFIG_REFERENCE.md         # Complete configuration schema
+│
+├── test-project/                   # Example project (ingestion schema)
+├── test-project-2/                 # Example project (sales schema)
+│
+├── pyproject.toml                  # Package configuration
+└── README.md                       # Project documentation
 ```
-
-### Physical Tables
-
-| Table | Purpose | Always Created |
-|-------|---------|----------------|
-| `{table}_raw` | Raw ingestion from GCS with metadata | Yes |
-| `{table}_quarantine` | Invalid records for review | Only if validation enabled |
-| `{table}` | Final transactional table (SCD Type 1) | Yes |
-
-### Logical Steps (Inline)
-
-| Step | Purpose | When Applied |
-|------|---------|--------------|
-| Validation | Filter valid/invalid records | When `validation` configured |
-| Transform | Modify columns before CDC | When `transform` configured |
 
 ---
 
-## Configuration Schema
+## Data Models (Pydantic)
 
-### Project-Level Configuration
-
-```yaml
-# alie.yml - Main configuration file
-
-project:
-  name: order-management                    # Project identifier
-  catalog: my_catalog                       # Unity Catalog name
-  schema: ingestion                         # Target schema
-  source_bucket: gs://company-data/orders/  # GCS bucket base path
-
-defaults:
-  format: json                              # Default file format
-  scd_type: 1                               # SCD Type (only 1 supported initially)
-  soft_delete:
-    enabled: true                           # Enable soft delete handling
-    column: is_deleted                      # Boolean column name
-    timestamp_column: deleted_at            # Timestamp column name
-  autoloader:
-    infer_column_types: true                # Infer types beyond strings
-    rescued_data_column: _rescued_data      # Column for unparseable data
-    schema_evolution_mode: addNewColumns    # How to handle new columns
-
-tables:
-  - name: customers
-    # ... table configuration
-```
-
-### Table-Level Configuration
-
-```yaml
-tables:
-  # Minimal configuration (uses all defaults)
-  - name: customers
-    source_path: customers/                 # Relative to source_bucket
-    primary_key: customer_id                # For CDC
-    sequence_by: updated_at                 # Ordering column for CDC
-    operation_column: operation             # Column with INSERT/UPDATE/DELETE
-
-  # Full configuration with all options
-  - name: orders
-    source_path: orders/
-    primary_key: order_id
-    sequence_by: order_timestamp
-    operation_column: op                    # Custom operation column name
-
-    # Override format
-    format: parquet
-
-    # Schema hints for specific columns
-    schema_hints:
-      order_id: STRING
-      amount: "DECIMAL(10,2)"
-
-    # Validation configuration
-    validation:
-      rules:
-        - name: valid_amount
-          condition: "amount > 0"
-        - name: valid_status
-          condition: "status IN ('pending', 'completed', 'cancelled')"
-        - name: valid_customer
-          condition: "customer_id IS NOT NULL"
-      on_failure: quarantine               # quarantine | drop | warn
-
-    # Transform configuration
-    transform:
-      # Option 1: Inline SQL expressions
-      expressions:
-        full_name: "CONCAT(first_name, ' ', last_name)"
-        order_date: "CAST(order_timestamp AS DATE)"
-
-      # Option 2: Python file for complex logic
-      # python_file: transforms/orders.py
-
-    # Override soft delete settings
-    soft_delete:
-      enabled: true
-      column: is_deleted
-      timestamp_column: deleted_at
-```
-
-### Transform Python File Format
-
-When using `python_file` for transforms, the generator creates a Python pipeline file instead of SQL.
+### Core Models in `src/alie/models.py`
 
 ```python
-# transforms/orders.py
-from pyspark.sql import DataFrame
-from pyspark.sql.functions import col, when, lit
+from __future__ import annotations
+from typing import Optional
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-def transform(df: DataFrame) -> DataFrame:
-    """
-    Transform function receives validated DataFrame, returns transformed DataFrame.
+# Validation helpers
+def is_valid_sql_identifier(name: str) -> bool:
+    """Check if name is a valid SQL identifier."""
+    import re
+    return bool(re.match(r'^[a-zA-Z_][a-zA-Z0-9_]*$', name))
 
-    Args:
-        df: Input DataFrame from validated source (after validation filter if enabled)
+def is_valid_spark_type(type_str: str) -> bool:
+    """Validate Spark SQL data types."""
+    base_types = {
+        'STRING', 'INT', 'INTEGER', 'BIGINT', 'SMALLINT', 'TINYINT',
+        'FLOAT', 'DOUBLE', 'BOOLEAN', 'DATE', 'TIMESTAMP', 'BINARY',
+        'DECIMAL', 'NUMERIC', 'LONG', 'SHORT', 'BYTE'
+    }
+    upper = type_str.upper().strip()
+    # Handle DECIMAL(p,s) and NUMERIC(p,s)
+    if upper.startswith(('DECIMAL', 'NUMERIC')):
+        return True
+    # Handle complex types
+    if upper.startswith(('ARRAY<', 'MAP<', 'STRUCT<')):
+        return True
+    return upper in base_types
 
-    Returns:
-        Transformed DataFrame ready for CDC processing
-    """
-    return df.withColumn(
-        "order_category",
-        when(col("amount") > 1000, lit("high_value"))
-        .when(col("amount") > 100, lit("medium_value"))
-        .otherwise(lit("low_value"))
-    ).withColumn(
-        "processed_date",
-        col("order_timestamp").cast("date")
-    )
+
+class SoftDeleteConfig(BaseModel):
+    """Soft delete configuration."""
+    enabled: bool = True
+    column: str = "is_deleted"
+    timestamp_column: str = "deleted_at"
+
+    @field_validator("column", "timestamp_column")
+    @classmethod
+    def validate_column_names(cls, v: str) -> str:
+        if not is_valid_sql_identifier(v):
+            raise ValueError(f"'{v}' is not a valid column name")
+        return v
+
+
+class AutoloaderConfig(BaseModel):
+    """Auto Loader configuration."""
+    infer_column_types: bool = True
+    rescued_data_column: str = "_rescued_data"
+    schema_evolution_mode: str = "addNewColumns"
+
+    @field_validator("schema_evolution_mode")
+    @classmethod
+    def validate_schema_evolution_mode(cls, v: str) -> str:
+        valid_modes = {"addNewColumns", "rescue", "failOnNewColumns", "none"}
+        if v not in valid_modes:
+            raise ValueError(f"Invalid schema_evolution_mode: {v}")
+        return v
+
+
+class DefaultsConfig(BaseModel):
+    """Default configuration for all tables."""
+    format: str = "json"
+    scd_type: int = 1
+    soft_delete: SoftDeleteConfig = Field(default_factory=SoftDeleteConfig)
+    autoloader: AutoloaderConfig = Field(default_factory=AutoloaderConfig)
+
+    @field_validator("format")
+    @classmethod
+    def validate_format(cls, v: str) -> str:
+        valid_formats = {"json", "csv", "parquet", "avro"}
+        if v.lower() not in valid_formats:
+            raise ValueError(f"Invalid format: {v}")
+        return v.lower()
+
+
+class ValidationRule(BaseModel):
+    """Single validation rule."""
+    name: str
+    condition: str
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str) -> str:
+        if not is_valid_sql_identifier(v):
+            raise ValueError(f"Rule name '{v}' is not a valid identifier")
+        return v
+
+
+class ValidationConfig(BaseModel):
+    """Validation configuration for a table."""
+    rules: list[ValidationRule]
+    on_failure: str = "quarantine"
+
+    @field_validator("on_failure")
+    @classmethod
+    def validate_on_failure(cls, v: str) -> str:
+        valid_modes = {"quarantine", "drop", "warn"}
+        if v.lower() not in valid_modes:
+            raise ValueError(f"Invalid on_failure mode: {v}")
+        return v.lower()
+
+
+class TransformConfig(BaseModel):
+    """Transform configuration - either SQL expressions or Python file."""
+    expressions: Optional[dict[str, str]] = None
+    python_file: Optional[str] = None
+
+    @model_validator(mode="after")
+    def validate_transform(self) -> "TransformConfig":
+        if self.expressions and self.python_file:
+            raise ValueError("Cannot specify both 'expressions' and 'python_file'")
+        if not self.expressions and not self.python_file:
+            raise ValueError("Must specify either 'expressions' or 'python_file'")
+        return self
+
+
+class TableConfig(BaseModel):
+    """Configuration for a single table."""
+    name: str
+    source_path: str
+    primary_key: str | list[str]
+    sequence_by: str
+    operation_column: str = "operation"
+    format: Optional[str] = None
+    schema: Optional[str] = Field(default=None)
+    schema_hints: Optional[dict[str, str]] = None
+    validation: Optional[ValidationConfig] = None
+    transform: Optional[TransformConfig] = None
+    soft_delete: Optional[SoftDeleteConfig] = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str) -> str:
+        if not is_valid_sql_identifier(v):
+            raise ValueError(f"Table name '{v}' is not a valid identifier")
+        return v
+
+    @field_validator("format")
+    @classmethod
+    def validate_format(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        valid_formats = {"json", "csv", "parquet", "avro"}
+        if v.lower() not in valid_formats:
+            raise ValueError(f"Invalid format: {v}")
+        return v.lower()
+
+    @model_validator(mode="after")
+    def validate_schema_options(self) -> "TableConfig":
+        if self.schema and self.schema_hints:
+            raise ValueError("Cannot specify both 'schema' and 'schema_hints'")
+        return self
+
+    @property
+    def primary_key_list(self) -> list[str]:
+        if isinstance(self.primary_key, str):
+            return [self.primary_key]
+        return self.primary_key
+
+    @property
+    def has_validation(self) -> bool:
+        return self.validation is not None
+
+    @property
+    def has_transform(self) -> bool:
+        return self.transform is not None
+
+    @property
+    def has_explicit_schema(self) -> bool:
+        return self.schema is not None
+
+
+class ProjectConfig(BaseModel):
+    """Project-level configuration."""
+    name: str
+    catalog: str
+    schema_name: str = Field(alias="schema")
+    source_path: Optional[str] = Field(default=None)
+    source_bucket: Optional[str] = Field(default=None)  # Backward compat
+    workspace_host: Optional[str] = Field(default=None)
+
+    @field_validator("name", "catalog")
+    @classmethod
+    def validate_identifiers(cls, v: str) -> str:
+        if not is_valid_sql_identifier(v):
+            raise ValueError(f"'{v}' is not a valid identifier")
+        return v
+
+    @field_validator("workspace_host")
+    @classmethod
+    def validate_workspace_host(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        if not v.startswith("https://"):
+            raise ValueError(f"workspace_host must be HTTPS URL, got '{v}'")
+        return v.rstrip("/")
+
+    @model_validator(mode="after")
+    def validate_source_location(self) -> "ProjectConfig":
+        # Handle backward compatibility
+        if self.source_path is None and self.source_bucket is not None:
+            self.source_path = self.source_bucket
+        elif self.source_path is None and self.source_bucket is None:
+            raise ValueError("Either 'source_path' or 'source_bucket' required")
+
+        path = self.source_path
+        valid_prefixes = (
+            "/Volumes/",  # Unity Catalog Volumes (recommended)
+            "gs://",      # Google Cloud Storage
+            "s3://",      # Amazon S3
+            "s3a://",     # Amazon S3 (Hadoop)
+            "abfss://",   # Azure Data Lake Storage Gen2
+            "wasbs://",   # Azure Blob Storage
+        )
+        if not any(path.startswith(p) for p in valid_prefixes):
+            raise ValueError(f"Invalid source_path: {path}")
+
+        self.source_path = path.rstrip("/")
+        self.source_bucket = self.source_path  # Backward compat
+        return self
+
+    model_config = {"populate_by_name": True}
+
+
+class AlieConfig(BaseModel):
+    """Root configuration."""
+    project: ProjectConfig
+    defaults: DefaultsConfig = Field(default_factory=DefaultsConfig)
+    tables: list[TableConfig]
+
+    @field_validator("tables")
+    @classmethod
+    def validate_tables(cls, v: list[TableConfig]) -> list[TableConfig]:
+        if not v:
+            raise ValueError("At least one table required")
+        names = [t.name for t in v]
+        if len(names) != len(set(names)):
+            raise ValueError("Duplicate table names found")
+        return v
+
+    def get_table(self, name: str) -> Optional[TableConfig]:
+        for table in self.tables:
+            if table.name == name:
+                return table
+        return None
 ```
 
 ---
 
-## Soft Delete Mechanism
+## Template Structure
 
-### The Problem
+### Key Template Patterns
 
-Standard CDC `APPLY AS DELETE WHEN operation = 'DELETE'` performs a **hard delete** - the record is removed from the table. For soft delete, we need records to remain with `is_deleted = true`.
-
-### The Solution: Transform DELETE to UPDATE
-
-When `soft_delete.enabled: true`, the generator transforms DELETE operations into UPDATEs before CDC:
-
-1. Source sends `operation = 'DELETE'`
-2. Before CDC, we add `is_deleted` and `deleted_at` columns
-3. CDC has **NO** `APPLY AS DELETE` clause - all operations become upserts
-4. DELETE operations result in `is_deleted = true` on the existing record
-
-### Generated SQL Pattern
+#### 1. Raw Table (`raw_table.sql.j2`)
 
 ```sql
--- Transactional table with soft delete columns in schema
-CREATE OR REFRESH STREAMING TABLE ${catalog}.${schema}.customers
-  COMMENT "Current state of customers (SCD Type 1 with soft delete)";
-
--- CDC Flow: Transform DELETE to soft delete UPDATE
-CREATE FLOW customers_cdc_flow AS
-AUTO CDC INTO ${catalog}.${schema}.customers
-FROM (
-  SELECT
-    *,
-    -- Soft delete: transform DELETE operation to is_deleted flag
-    CASE
-      WHEN operation = 'DELETE' THEN true
-      ELSE COALESCE(is_deleted, false)
-    END AS is_deleted,
-    CASE
-      WHEN operation = 'DELETE' THEN current_timestamp()
-      ELSE deleted_at
-    END AS deleted_at
-  FROM STREAM ${catalog}.${raw_schema}.customers_validated
-  WHERE is_valid = true
-)
-  KEYS (customer_id)
-  SEQUENCE BY updated_at
-  -- NO APPLY AS DELETE clause - deletes become updates with is_deleted=true
-  COLUMNS * EXCEPT (
-    _rescued_data,
-    processing_time,
-    source_file,
-    source_path,
-    is_valid,
-    validation_errors,
-    operation
-  )
-  STORED AS SCD TYPE 1;
-```
-
-### Key Points
-
-- `is_deleted` and `deleted_at` are computed from the `operation` column
-- CDC sees all operations as INSERT/UPDATE (no DELETE)
-- Existing records with DELETE operation get `is_deleted = true`
-- Users query with `WHERE is_deleted = false` for active records
-
----
-
-## Python Transform Integration
-
-### When SQL is Sufficient (Default)
-
-For simple transforms, use SQL expressions in config:
-
-```yaml
-transform:
-  expressions:
-    full_name: "CONCAT(first_name, ' ', last_name)"
-    amount_usd: "amount * exchange_rate"
-```
-
-This generates inline SQL in the CDC flow:
-
-```sql
-FROM (
-  SELECT
-    *,
-    CONCAT(first_name, ' ', last_name) AS full_name,
-    amount * exchange_rate AS amount_usd,
-    -- soft delete logic...
-  FROM STREAM ...
-)
-```
-
-### When Python is Required
-
-For complex transforms (lookups, ML scoring, external APIs), specify a Python file:
-
-```yaml
-transform:
-  python_file: transforms/orders.py
-```
-
-### Generated Python Pipeline
-
-When `python_file` is specified, the generator creates a Python notebook instead of SQL:
-
-```python
-# Generated: src/silver/orders.py
-from pyspark import pipelines as dp
-from pyspark.sql.functions import col, when, current_timestamp, coalesce, lit
-
-# Import user's transform function
-from transforms.orders import transform
-
-# Create target table
-dp.create_streaming_table(
-    name="${catalog}.${schema}.orders",
-    comment="Current state of orders (SCD Type 1 with soft delete)"
-)
-
-# CDC flow with Python transform
-@dp.append_flow(target="${catalog}.${schema}.orders")
-def orders_cdc_flow():
-    # Read from validated source
-    df = spark.readStream.table("${catalog}.${raw_schema}.orders_validated")
-
-    # Filter valid records
-    df = df.filter("is_valid = true")
-
-    # Apply user transform
-    df = transform(df)
-
-    # Apply soft delete logic
-    df = df.withColumn(
-        "is_deleted",
-        when(col("operation") == "DELETE", lit(True))
-        .otherwise(coalesce(col("is_deleted"), lit(False)))
-    ).withColumn(
-        "deleted_at",
-        when(col("operation") == "DELETE", current_timestamp())
-        .otherwise(col("deleted_at"))
-    )
-
-    return df
-
-# Note: For Python-based CDC, use dp.create_auto_cdc_flow()
-# This is a simplified example - actual implementation uses AUTO CDC API
-```
-
-### Directory Structure with Python Transforms
-
-```
-generated_project/
-├── src/
-│   ├── bronze/
-│   │   └── orders_raw.sql           # Always SQL
-│   ├── validation/
-│   │   └── orders_validated.sql     # Always SQL
-│   ├── silver/
-│   │   └── orders.py                # Python when python_file specified
-│   └── transforms/                  # User's transform files (copied)
-│       └── orders.py
-```
-
----
-
-## Configuration Validation
-
-The generator validates configuration before generating code.
-
-### Validation Rules
-
-| Category | Rule | Error Message |
-|----------|------|---------------|
-| **Required Fields** | `project.name` must exist | "Missing required field: project.name" |
-| | `project.catalog` must exist | "Missing required field: project.catalog" |
-| | `project.schema` must exist | "Missing required field: project.schema" |
-| | `project.source_bucket` must start with `gs://` | "source_bucket must be a GCS path (gs://...)" |
-| **Table Config** | `name` must be valid identifier | "Table name '{name}' is not a valid SQL identifier" |
-| | `source_path` must exist | "Missing source_path for table '{name}'" |
-| | `primary_key` must exist | "Missing primary_key for table '{name}'" |
-| | `sequence_by` must exist | "Missing sequence_by for table '{name}'" |
-| | `operation_column` must exist | "Missing operation_column for table '{name}'" |
-| **Files** | Python transform file must exist | "Transform file not found: {path}" |
-| **Types** | `schema_hints` must use valid Spark SQL types | "Invalid type '{type}' in schema_hints for '{column}'" |
-| **Uniqueness** | Table names must be unique | "Duplicate table name: '{name}'" |
-| **Format** | `format` must be valid | "Invalid format '{format}'. Must be one of: json, csv, parquet, avro" |
-
-### Validation Command
-
-```bash
-# Validate without generating
-alie validate
-
-# Output on success:
-# ✓ Configuration valid: 3 tables defined
-
-# Output on failure:
-# ✗ Validation failed:
-#   - Line 15: Missing primary_key for table 'orders'
-#   - Line 28: Transform file not found: transforms/products.py
-```
-
----
-
-## Regeneration Strategy
-
-### Behavior
-
-Running `alie generate` again:
-
-1. **Overwrites all generated files** - No merge, full replacement
-2. **Preserves user files** - Transform Python files are never overwritten
-3. **Shows diff summary** - Lists what will change before writing
-
-### File Ownership
-
-| File Type | Owned By | On Regenerate |
-|-----------|----------|---------------|
-| `src/bronze/*.sql` | Generator | Overwritten |
-| `src/validation/*.sql` | Generator | Overwritten |
-| `src/silver/*.sql` | Generator | Overwritten |
-| `src/silver/*.py` | Generator | Overwritten |
-| `transforms/*.py` | User | Never touched |
-| `databricks.yml` | Generator | Overwritten |
-| `resources/*.yml` | Generator | Overwritten |
-| `.github/workflows/*.yml` | Generator | Overwritten |
-| `alie.yml` | User | Never touched |
-
-### Safe Regeneration Workflow
-
-```bash
-# 1. Make changes to alie.yml
-vim alie.yml
-
-# 2. Preview changes (dry run)
-alie generate --dry-run
-
-# Output:
-# Files to be created:
-#   + src/bronze/new_table_raw.sql
-# Files to be modified:
-#   ~ src/silver/orders.sql
-#   ~ databricks.yml
-# Files unchanged:
-#   = src/bronze/customers_raw.sql (no changes)
-
-# 3. Generate if changes look correct
-alie generate
-
-# 4. Review and commit
-git diff
-git add .
-git commit -m "Add new_table to ingestion pipeline"
-```
-
-### Customization Escape Hatch
-
-If you need to customize generated code:
-
-1. **Prefer configuration** - Add options to `alie.yml` for common customizations
-2. **Use transforms** - Put custom logic in `transforms/*.py` files
-3. **Fork if necessary** - Copy generated file, rename, remove from generation (last resort)
-
----
-
-## Generated Code Structure
-
-The generator produces a complete Databricks Asset Bundle:
-
-```
-generated_project/
-├── databricks.yml                 # Bundle configuration
-├── resources/
-│   ├── pipeline.yml               # LSDP pipeline definition
-│   └── job.yml                    # Job to run pipeline
-├── src/
-│   ├── bronze/
-│   │   ├── customers_raw.sql      # Raw ingestion
-│   │   └── orders_raw.sql
-│   ├── validation/                # Only if validation enabled
-│   │   ├── customers_validated.sql
-│   │   ├── customers_quarantine.sql
-│   │   └── orders_validated.sql
-│   ├── silver/
-│   │   ├── customers.sql          # CDC to transactional (SQL)
-│   │   └── orders.py              # CDC with Python transform
-│   └── transforms/                # User's transform files
-│       └── orders.py
-└── .github/
-    └── workflows/
-        ├── validate.yml           # PR validation
-        ├── deploy-dev.yml         # Dev deployment
-        └── deploy-prod.yml        # Prod deployment
-```
-
-### Generated SQL Examples
-
-#### Raw Table (Always Generated)
-
-```sql
--- src/bronze/customers_raw.sql
-CREATE OR REFRESH STREAMING TABLE ${catalog}.${raw_schema}.customers_raw
+-- {{ table.name }}_raw: Raw ingestion from source
+-- Generated by ALIE - Automated Lakehouse Ingestion Engine
+CREATE OR REFRESH STREAMING TABLE {{ table.name }}_raw
   TBLPROPERTIES (
     "quality" = "raw",
     "pipelines.reset.allowed" = false
@@ -537,204 +336,150 @@ AS SELECT
   _metadata.file_name AS source_file,
   _metadata.file_path AS source_path
 FROM STREAM read_files(
-  "${source_bucket}/customers/",
-  format => "json",
-  inferColumnTypes => "true",
-  rescuedDataColumn => "_rescued_data"
-);
+  "${source_bucket}/{{ table.source_path }}",
+  format => "{{ table.format or defaults.format }}",
+{%- if table.has_explicit_schema %}
+  schema => "{{ table.schema }}",
+  inferColumnTypes => "false",
+{%- else %}
+  inferColumnTypes => "{{ autoloader.infer_column_types | lower }}",
+{%- endif %}
+{%- if table.schema_hints %}
+  schemaHints => "{% for col, type in table.schema_hints.items() %}{{ col }} {{ type }}{% if not loop.last %}, {% endif %}{% endfor %}",
+{%- endif %}
+  schemaEvolutionMode => "{{ autoloader.schema_evolution_mode }}",
+  rescuedDataColumn => "{{ autoloader.rescued_data_column }}");
 ```
 
-#### Validation Layer (When Enabled)
+#### 2. Validated Table (`validated_table.sql.j2`)
 
 ```sql
--- src/validation/customers_validated.sql
-CREATE OR REFRESH STREAMING TABLE ${catalog}.${raw_schema}.customers_validated
-  COMMENT "Customer records with validation flags"
+-- {{ table.name }}_validated: Records with validation flags
+-- Generated by ALIE - Automated Lakehouse Ingestion Engine
+CREATE OR REFRESH STREAMING TABLE {{ table.name }}_validated
+  COMMENT "{{ table.name | capitalize }} records with validation flags"
   TBLPROPERTIES ("quality" = "validated")
 AS SELECT
   *,
-  -- Single is_valid flag
+  -- Single is_valid flag: true if ALL conditions pass
   (
-    customer_id IS NOT NULL
-    AND name IS NOT NULL
-    AND rlike(email, '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$')
+{%- for rule in validation.rules %}
+    ({{ rule.condition }} OR {{ table.operation_column }} = 'DELETE'){% if not loop.last %} AND{% endif %}
+{%- endfor %}
   ) AS is_valid,
 
-  -- Validation errors for debugging
+  -- Collect all validation errors for debugging
   ARRAY_COMPACT(ARRAY(
-    CASE WHEN customer_id IS NULL THEN 'missing_customer_id' END,
-    CASE WHEN name IS NULL THEN 'missing_name' END,
-    CASE WHEN NOT rlike(email, '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$')
-         THEN 'invalid_email' END
+{%- for rule in validation.rules %}
+    CASE WHEN NOT ({{ rule.condition }} OR {{ table.operation_column }} = 'DELETE') THEN '{{ rule.name }}' END{% if not loop.last %},{% endif %}
+{%- endfor %}
   )) AS validation_errors
-FROM STREAM ${catalog}.${raw_schema}.customers_raw;
+FROM STREAM live.{{ table.name }}_raw;
+```
 
--- src/validation/customers_quarantine.sql
-CREATE OR REFRESH STREAMING TABLE ${catalog}.${raw_schema}.customers_quarantine
-  COMMENT "Records that failed validation"
+#### 3. Quarantine Table (`quarantine_table.sql.j2`)
+
+```sql
+-- {{ table.name }}_quarantine: Records that failed validation
+-- Generated by ALIE - Automated Lakehouse Ingestion Engine
+CREATE OR REFRESH STREAMING TABLE {{ table.name }}_quarantine
+  COMMENT "Records that failed validation for {{ table.name }}"
   TBLPROPERTIES ("quality" = "quarantine")
 AS SELECT
   *,
   current_timestamp() AS quarantined_at
-FROM STREAM ${catalog}.${raw_schema}.customers_validated
+FROM STREAM live.{{ table.name }}_validated
 WHERE is_valid = false;
 ```
 
-#### Transactional Table with Soft Delete (SQL)
+#### 4. Transactional Table (`transactional_table.sql.j2`)
+
+**CRITICAL**: Uses `SELECT *` (not `* EXCEPT`) for soft delete columns because they don't exist in source data on first run.
 
 ```sql
--- src/silver/customers.sql
--- Target table for CDC with soft delete
-CREATE OR REFRESH STREAMING TABLE ${catalog}.${schema}.customers
-  COMMENT "Current state of customers (SCD Type 1 with soft delete)";
+-- {{ table.name }}: Current state (SCD Type 1 with soft delete)
+-- Generated by ALIE - Automated Lakehouse Ingestion Engine
+
+-- Target table for CDC
+CREATE OR REFRESH STREAMING TABLE {{ table.name }}
+  COMMENT "Current state of {{ table.name }} (SCD Type 1 with soft delete)"
+{%- if table.has_validation and validation.on_failure == "warn" %}
+  EXPECT (is_valid = true) ON VIOLATION WARN
+{%- endif %};
 
 -- CDC Flow: Transform DELETE to soft delete, then apply changes
-CREATE FLOW customers_cdc_flow AS
-AUTO CDC INTO ${catalog}.${schema}.customers
+CREATE FLOW {{ table.name }}_cdc_flow AS
+AUTO CDC INTO live.{{ table.name }}
 FROM (
   SELECT
-    customer_id,
-    name,
-    email,
-    address,
-    updated_at,
+    *,
+{%- if transform and transform.expressions %}
+    -- Transform expressions
+{% for col_name, expr in transform.expressions.items() %}
+    {{ expr }} AS {{ col_name }},
+{% endfor %}
+{%- endif %}
     -- Soft delete transformation
     CASE
-      WHEN operation = 'DELETE' THEN true
-      ELSE COALESCE(is_deleted, false)
-    END AS is_deleted,
+      WHEN {{ table.operation_column }} = 'DELETE' THEN true
+      ELSE false
+    END AS {{ soft_delete.column }},
     CASE
-      WHEN operation = 'DELETE' THEN current_timestamp()
-      ELSE deleted_at
-    END AS deleted_at
-  FROM STREAM ${catalog}.${raw_schema}.customers_validated
+      WHEN {{ table.operation_column }} = 'DELETE' THEN current_timestamp()
+      ELSE NULL
+    END AS {{ soft_delete.timestamp_column }}
+{%- if table.has_validation %}
+  FROM STREAM live.{{ table.name }}_validated
+{%- if validation.on_failure != "warn" %}
   WHERE is_valid = true
+{%- endif %}
+{%- else %}
+  FROM STREAM live.{{ table.name }}_raw
+{%- endif %}
 )
-  KEYS (customer_id)
-  SEQUENCE BY updated_at
+  KEYS ({{ table.primary_key_list | join(', ') }})
+  SEQUENCE BY {{ table.sequence_by }}
+  COLUMNS * EXCEPT (
+    {{ autoloader.rescued_data_column }},
+    processing_time,
+    source_file,
+    source_path,
+{%- if table.has_validation %}
+    is_valid,
+    validation_errors,
+{%- endif %}
+    {{ table.operation_column }}
+  )
   STORED AS SCD TYPE 1;
 ```
 
-#### With SQL Transform Expressions
-
-```sql
--- When transform.expressions is configured
-CREATE FLOW customers_cdc_flow AS
-AUTO CDC INTO ${catalog}.${schema}.customers
-FROM (
-  SELECT
-    customer_id,
-    -- Generated transform expressions
-    CONCAT(first_name, ' ', last_name) AS full_name,
-    UPPER(country_code) AS country_code_normalized,
-    updated_at,
-    -- Soft delete transformation
-    CASE WHEN operation = 'DELETE' THEN true ELSE COALESCE(is_deleted, false) END AS is_deleted,
-    CASE WHEN operation = 'DELETE' THEN current_timestamp() ELSE deleted_at END AS deleted_at
-  FROM STREAM ${catalog}.${raw_schema}.customers_validated
-  WHERE is_valid = true
-)
-  KEYS (customer_id)
-  SEQUENCE BY updated_at
-  STORED AS SCD TYPE 1;
-```
-
----
-
-## Generator CLI
-
-### Installation
-
-```bash
-pip install alie-generator
-```
-
-### Commands
-
-```bash
-# Initialize new project with template alie.yml
-alie init my-project
-
-# Validate configuration without generating
-alie validate
-
-# Generate pipeline code
-alie generate
-
-# Show what would be generated (dry run)
-alie generate --dry-run
-
-# Generate with verbose output
-alie generate --verbose
-```
-
-### Generator Workflow
-
-```
-┌─────────────────────────────────────────┐
-│ 1. Read alie.yml                        │
-└─────────────────┬───────────────────────┘
-                  ▼
-┌─────────────────────────────────────────┐
-│ 2. Validate configuration               │
-│    - Required fields present            │
-│    - Valid formats, types               │
-│    - Python transform files exist       │
-│    - Table names unique                 │
-└─────────────────┬───────────────────────┘
-                  ▼
-┌─────────────────────────────────────────┐
-│ 3. Generate SQL/Python files            │
-│    - Raw tables (always, SQL)           │
-│    - Validation tables (if configured)  │
-│    - Transactional tables (SQL/Python)  │
-└─────────────────┬───────────────────────┘
-                  ▼
-┌─────────────────────────────────────────┐
-│ 4. Generate bundle configuration        │
-│    - databricks.yml                     │
-│    - resources/pipeline.yml             │
-│    - resources/job.yml                  │
-└─────────────────┬───────────────────────┘
-                  ▼
-┌─────────────────────────────────────────┐
-│ 5. Generate GitHub Actions workflows    │
-│    - validate.yml                       │
-│    - deploy-dev.yml                     │
-│    - deploy-prod.yml                    │
-└─────────────────┬───────────────────────┘
-                  ▼
-┌─────────────────────────────────────────┐
-│ 6. Write files to disk                  │
-│    - Compare with existing (dry-run)    │
-│    - Write changes                      │
-│    - Report summary                     │
-└─────────────────────────────────────────┘
-```
-
----
-
-## Bundle Configuration
-
-### Generated databricks.yml
+#### 5. Bundle Configuration (`databricks.yml.j2`)
 
 ```yaml
+# Databricks Asset Bundle Configuration
+# Generated by ALIE - Automated Lakehouse Ingestion Engine
+
 bundle:
-  name: ${project.name}-ingestion
+  name: {{ project.name }}-ingestion
+{% if project.workspace_host %}
+
+workspace:
+  host: {{ project.workspace_host }}
+{% endif %}
 
 variables:
   catalog:
     description: Unity Catalog name
-    default: ${project.catalog}
+    default: "{{ project.catalog }}"
   schema:
     description: Target schema for transactional tables
-    default: ${project.schema}
+    default: "{{ project.schema_name }}"
   raw_schema:
     description: Schema for raw and validation tables
-    default: ${project.schema}_raw
+    default: "{{ project.schema_name }}_raw"
   source_bucket:
-    description: GCS source bucket
-    default: ${project.source_bucket}
+    description: Source data path
+    default: "{{ project.source_bucket }}"
   service_principal:
     description: Service principal for production run_as
     default: ""
@@ -742,30 +487,13 @@ variables:
     description: Job schedule pause status
     default: "PAUSED"
 
-workspace:
-  host: ${var.databricks_host}
+include:
+  - resources/*.yml
 
-resources:
-  pipelines:
-    ${project.name}_pipeline:
-      name: ${bundle.name}-pipeline
-      edition: ADVANCED
-      serverless: true
-      photon: true
-      catalog: ${var.catalog}
-      target: ${var.schema}
-      libraries:
-        - file:
-            path: src/bronze/
-        - file:
-            path: src/validation/
-        - file:
-            path: src/silver/
-      configuration:
-        catalog: ${var.catalog}
-        schema: ${var.schema}
-        raw_schema: ${var.raw_schema}
-        source_bucket: ${var.source_bucket}
+sync:
+  include:
+    - src/**/*.sql
+    - src/**/*.py
 
 targets:
   local:
@@ -773,6 +501,8 @@ targets:
     default: true
     presets:
       name_prefix: "${workspace.current_user.short_name}_"
+    variables:
+      raw_schema: "${var.schema}_raw_${workspace.current_user.short_name}"
 
   dev:
     mode: development
@@ -787,152 +517,292 @@ targets:
       schedule_pause_status: "UNPAUSED"
 ```
 
----
+#### 6. Pipeline Configuration (`pipeline.yml.j2`)
 
-## Development Workflow
+**CRITICAL**: Must list individual SQL files, not directories.
 
-### 1. Create Configuration
+```yaml
+resources:
+  pipelines:
+    {{ project.name }}_pipeline:
+      name: "${bundle.name}-pipeline"
+      edition: "ADVANCED"
+      serverless: true
+      photon: true
+      catalog: "${var.catalog}"
+      target: "${var.schema}"
 
-```bash
-# Create new project
-mkdir my-ingestion && cd my-ingestion
+      libraries:
+{%- for table in tables %}
+        - file:
+            path: ../src/bronze/{{ table.name }}_raw.sql
+{%- endfor %}
+{%- for table in tables if table.has_validation %}
+        - file:
+            path: ../src/validation/{{ table.name }}_validated.sql
+{%- if table.validation.on_failure == "quarantine" %}
+        - file:
+            path: ../src/validation/{{ table.name }}_quarantine.sql
+{%- endif %}
+{%- endfor %}
+{%- for table in tables %}
+        - file:
+            path: ../src/silver/{{ table.name }}.sql
+{%- endfor %}
 
-# Initialize with template
-alie init .
+      configuration:
+        catalog: "${var.catalog}"
+        schema: "${var.schema}"
+        raw_schema: "${var.raw_schema}"
+        source_bucket: "${var.source_bucket}"
 
-# Edit alie.yml with table definitions
-vim alie.yml
+      continuous: false
+      development: false
+      channel: "CURRENT"
 ```
 
-### 2. Generate Code
+---
+
+## LSDP Syntax Requirements
+
+### Critical Patterns
+
+1. **`live.` prefix**: Required for table references within the pipeline
+   ```sql
+   FROM STREAM live.customers_raw      -- Correct
+   FROM STREAM customers_raw           -- WRONG: Will fail
+   ```
+
+2. **`AUTO CDC INTO live.`**: Target table must use `live.` prefix
+   ```sql
+   AUTO CDC INTO live.customers        -- Correct
+   AUTO CDC INTO customers             -- WRONG: Will fail
+   ```
+
+3. **No catalog/schema prefix in CREATE**: Tables inherit from pipeline target
+   ```sql
+   CREATE OR REFRESH STREAMING TABLE customers_raw    -- Correct
+   CREATE OR REFRESH STREAMING TABLE cat.schema.customers_raw  -- WRONG
+   ```
+
+4. **Variable substitution**: Use `${var}` syntax in read_files
+   ```sql
+   FROM STREAM read_files("${source_bucket}/customers/", ...)
+   ```
+
+---
+
+## CLI Implementation (`cli.py`)
+
+```python
+import click
+from pathlib import Path
+from rich.console import Console
+
+@click.group()
+@click.version_option()
+def main():
+    """ALIE - Automated Lakehouse Ingestion Engine."""
+    pass
+
+@main.command()
+@click.argument("path", type=click.Path(), default=".")
+@click.option("--name", "-n", default=None)
+def init(path: str, name: str | None):
+    """Initialize a new ALIE project."""
+    # Creates alie.yml template
+
+@main.command()
+@click.option("--config", "-c", type=click.Path(exists=True))
+def validate(config_path: Path | None):
+    """Validate ALIE configuration."""
+    # Validates without generating
+
+@main.command()
+@click.option("--config", "-c", type=click.Path(exists=True))
+@click.option("--output", "-o", type=click.Path())
+@click.option("--dry-run", is_flag=True)
+@click.option("--verbose", "-v", is_flag=True)
+def generate(config_path, output_dir, dry_run, verbose):
+    """Generate LSDP pipeline code."""
+    # Generates all files
+```
+
+---
+
+## Generated Output Structure
+
+```
+generated_project/
+├── databricks.yml                 # Bundle with workspace, sync, variables
+├── resources/
+│   ├── pipeline.yml               # Individual file paths (not directories)
+│   └── job.yml                    # Job to run pipeline
+├── src/
+│   ├── bronze/
+│   │   ├── customers_raw.sql      # Auto Loader ingestion
+│   │   └── orders_raw.sql
+│   ├── validation/                # Only if validation enabled
+│   │   ├── orders_validated.sql   # is_valid + validation_errors
+│   │   └── orders_quarantine.sql  # Failed records
+│   └── silver/
+│       ├── customers.sql          # CDC with soft delete
+│       └── orders.sql
+└── .github/workflows/
+    ├── validate.yml
+    ├── deploy-dev.yml
+    └── deploy-prod.yml
+```
+
+---
+
+## Configuration Example (`alie.yml`)
+
+```yaml
+project:
+  name: order_management
+  catalog: my_catalog
+  schema: ingestion
+  source_path: /Volumes/my_catalog/ingestion/raw_data
+  workspace_host: https://adb-123456789.4.azuredatabricks.net
+
+defaults:
+  format: json
+  scd_type: 1
+  soft_delete:
+    enabled: true
+    column: is_deleted
+    timestamp_column: deleted_at
+  autoloader:
+    infer_column_types: true
+    rescued_data_column: _rescued_data
+    schema_evolution_mode: addNewColumns
+
+tables:
+  - name: customers
+    source_path: customers/
+    primary_key: customer_id
+    sequence_by: updated_at
+    operation_column: operation
+
+  - name: orders
+    source_path: orders/
+    primary_key: order_id
+    sequence_by: order_timestamp
+    operation_column: op
+    schema_hints:
+      order_id: STRING
+      amount: "DECIMAL(10,2)"
+    validation:
+      rules:
+        - name: valid_amount
+          condition: "amount > 0"
+        - name: valid_status
+          condition: "status IN ('pending', 'completed', 'cancelled')"
+      on_failure: quarantine
+
+  - name: products
+    source_path: products/
+    primary_key: product_id
+    sequence_by: modified_at
+    operation_column: operation
+    transform:
+      expressions:
+        full_name: "CONCAT(brand, ' ', product_name)"
+        price_with_tax: "price * 1.1"
+```
+
+---
+
+## Test Coverage (116 tests)
+
+| File | Tests | Coverage |
+|------|-------|----------|
+| `test_models.py` | 40 | All Pydantic models, validators, workspace_host |
+| `test_config.py` | 18 | YAML loading, validation, error handling |
+| `test_generator.py` | 27 | Template rendering, file generation |
+| `test_integration.py` | 31 | E2E tests, CLI, idempotency |
+
+---
+
+## Deployment Workflow
 
 ```bash
-# Validate first
+# 1. Initialize project
+alie init my-project
+cd my-project
+
+# 2. Edit configuration
+vim alie.yml
+
+# 3. Validate
 alie validate
 
-# Generate pipeline code
+# 4. Generate
 alie generate
-```
 
-### 3. Test Locally
-
-```bash
-# Deploy to local development target
+# 5. Deploy to Databricks
+databricks bundle validate -t local
 databricks bundle deploy -t local
 
-# Run pipeline
-databricks bundle run -t local my-project_pipeline
-```
-
-### 4. Commit and Deploy
-
-```bash
-# Commit generated code
-git add .
-git commit -m "Add customer ingestion pipeline"
-git push
-
-# GitHub Actions handles deployment to dev/prod
+# 6. Run job
+databricks bundle run my_project_job -t local
 ```
 
 ---
 
-## Error Handling
+## Key Implementation Details
 
-### Validation Errors
+### Soft Delete Pattern
 
-When validation is enabled and `on_failure: quarantine`:
-- Invalid records go to `{table}_quarantine`
-- `validation_errors` array shows exactly what failed
-- `quarantined_at` timestamp for auditing
+DELETE operations are transformed to UPDATE with `is_deleted=true`:
 
-### Schema Evolution
+```sql
+SELECT
+  *,
+  CASE WHEN operation = 'DELETE' THEN true ELSE false END AS is_deleted,
+  CASE WHEN operation = 'DELETE' THEN current_timestamp() ELSE NULL END AS deleted_at
+FROM STREAM live.customers_raw
+```
 
-Auto Loader handles schema changes:
-- New columns added automatically (`addNewColumns` mode)
-- Type mismatches captured in `_rescued_data` column
-- Schema hints override inference for critical columns
+**Important**: Uses `SELECT *` (not `* EXCEPT(is_deleted, deleted_at)`) because soft delete columns don't exist in source data on first run.
 
-### Processing Failures
+### Validation Pattern
 
-- Raw tables have `pipelines.reset.allowed = false` to prevent data loss
-- Checkpointing ensures exactly-once processing
-- Event logs capture all pipeline activity
+Computes `is_valid` flag and collects errors:
 
----
+```sql
+(amount > 0 OR op = 'DELETE') AS is_valid,
+ARRAY_COMPACT(ARRAY(
+  CASE WHEN NOT (amount > 0 OR op = 'DELETE') THEN 'valid_amount' END
+)) AS validation_errors
+```
 
-## Limitations
+DELETE operations always pass validation to allow soft delete processing.
 
-1. **GCS Only**: Currently only supports Google Cloud Storage sources
-2. **SCD Type 1 Only**: SCD Type 2 not yet implemented
-3. **Single Pipeline**: One pipeline per project (multiple tables)
-4. **No Cross-Table Dependencies**: Tables are processed independently (no foreign key validation)
-5. **SQL-First**: Complex transforms require Python file
+### Storage Support
 
----
-
-## Future Enhancements
-
-- [ ] SCD Type 2 support
-- [ ] Additional source types (S3, Azure Blob)
-- [ ] Data quality metrics dashboard
-- [ ] Automated reprocessing of quarantine records
-- [ ] Schema registry integration
-- [ ] Lineage tracking
-- [ ] Cross-table dependency ordering
-- [ ] Hard delete option (for compliance)
-
----
-
-## Implementation Tasks
-
-When implementing this project, follow these phases:
-
-### Phase 1: Generator Core
-1. Create Python package structure (`alie-generator`)
-2. Implement YAML configuration parser with validation
-3. Implement SQL template engine (Jinja2)
-4. Generate raw table SQL
-5. Generate transactional table SQL with soft delete CDC
-
-### Phase 2: Validation Support
-1. Add validation configuration parsing
-2. Generate validation layer SQL with `is_valid` flag
-3. Generate quarantine table SQL
-4. Implement ARRAY_COMPACT pattern for error collection
-
-### Phase 3: Transform Support
-1. Add transform configuration parsing
-2. Implement SQL expression transforms (inline)
-3. Implement Python file transform integration
-4. Generate Python pipeline files when needed
-
-### Phase 4: Bundle Generation
-1. Generate databricks.yml with variables
-2. Generate pipeline resource YAML
-3. Generate job resource YAML
-4. Generate GitHub Actions workflows
-
-### Phase 5: CLI and Distribution
-1. Implement CLI with Click/Typer
-2. Add `init`, `validate`, `generate` commands
-3. Add dry-run and verbose modes
-4. Package for PyPI distribution
-5. Write user documentation
+| Type | Prefix | Recommended |
+|------|--------|-------------|
+| Unity Catalog Volumes | `/Volumes/` | Yes (cloud-agnostic) |
+| Google Cloud Storage | `gs://` | - |
+| Amazon S3 | `s3://`, `s3a://` | - |
+| Azure ADLS Gen2 | `abfss://` | - |
+| Azure Blob | `wasbs://` | - |
 
 ---
 
 ## Reference
 
-### Knowledge Base Files
-- Auto Loader: `.claude/kb-lsdp/09-autoloader.md`
-- CDC/SCD: `.claude/kb-lsdp/06-cdc.md`
-- Data Quality: `.claude/kb-lsdp/05-data-quality.md`
-- SQL Reference: `.claude/kb-lsdp/02-sql-reference.md`
-- Bundle YAML: `.claude/kb-cicd/02-bundle-yaml.md`
-- GitHub Actions: `.claude/kb-cicd/05-github-actions.md`
+### Documentation
+- [docs/CONFIG_REFERENCE.md](../docs/CONFIG_REFERENCE.md) - Full configuration schema
+- [README.md](../README.md) - User documentation
 
-### Documentation URLs
-- Auto Loader: https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/
-- LSDP: https://docs.databricks.com/aws/en/ldp/
-- Asset Bundles: https://docs.databricks.com/aws/en/dev-tools/bundles/
+### Knowledge Base
+- `.claude/kb-lsdp/` - LSDP syntax and patterns
+- `.claude/kb-cicd/` - Databricks Asset Bundles
+
+### External
+- [Auto Loader](https://docs.databricks.com/ingestion/auto-loader/)
+- [Lakeflow Declarative Pipelines](https://docs.databricks.com/workflows/delta-live-tables/)
+- [Asset Bundles](https://docs.databricks.com/dev-tools/bundles/)

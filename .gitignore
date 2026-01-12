@@ -49,3 +49,6 @@ Thumbs.db
 
 # Local overrides
 *.local
+
+# Test projects
+test-project/

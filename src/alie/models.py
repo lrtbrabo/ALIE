@@ -357,7 +357,11 @@ class ProjectConfig(BaseModel):
     name: str
     catalog: str
     schema_name: str = Field(alias="schema")
-    source_bucket: str
+    # Support both source_path (preferred) and source_bucket (backward compatible)
+    source_path: Optional[str] = Field(default=None)
+    source_bucket: Optional[str] = Field(default=None)
+    # Optional workspace host URL for databricks.yml
+    workspace_host: Optional[str] = Field(default=None)
 
     @field_validator("name")
     @classmethod
@@ -380,12 +384,48 @@ class ProjectConfig(BaseModel):
             raise ValueError(f"Schema name '{v}' is not a valid identifier")
         return v
 
-    @field_validator("source_bucket")
+    @field_validator("workspace_host")
     @classmethod
-    def validate_source_bucket(cls, v: str) -> str:
-        if not v.startswith("gs://"):
-            raise ValueError(f"source_bucket must be a GCS path (gs://...), got '{v}'")
+    def validate_workspace_host(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        if not v.startswith("https://"):
+            raise ValueError(
+                f"workspace_host must be a valid HTTPS URL, got '{v}'"
+            )
+        # Remove trailing slash for consistency
         return v.rstrip("/")
+
+    @model_validator(mode="after")
+    def validate_source_location(self) -> "ProjectConfig":
+        """Validate source path - supports Volumes and cloud storage."""
+        # Handle backward compatibility: source_bucket -> source_path
+        if self.source_path is None and self.source_bucket is not None:
+            self.source_path = self.source_bucket
+        elif self.source_path is None and self.source_bucket is None:
+            raise ValueError("Either 'source_path' or 'source_bucket' must be specified")
+
+        path = self.source_path
+        valid_prefixes = (
+            "/Volumes/",  # Unity Catalog Volumes (preferred, cloud-agnostic)
+            "gs://",      # Google Cloud Storage
+            "s3://",      # Amazon S3
+            "s3a://",     # Amazon S3 (Hadoop)
+            "abfss://",   # Azure Data Lake Storage Gen2
+            "wasbs://",   # Azure Blob Storage
+        )
+
+        if not any(path.startswith(prefix) for prefix in valid_prefixes):
+            raise ValueError(
+                f"source_path must be a Volume path (/Volumes/...) or cloud storage path "
+                f"(gs://, s3://, abfss://, wasbs://), got '{path}'"
+            )
+
+        # Normalize: remove trailing slash
+        self.source_path = path.rstrip("/")
+        # Also update source_bucket for backward compatibility
+        self.source_bucket = self.source_path
+        return self
 
     model_config = {"populate_by_name": True}
 

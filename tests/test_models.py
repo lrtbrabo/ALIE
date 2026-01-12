@@ -327,8 +327,60 @@ class TestProjectConfig:
                 name="project",
                 catalog="catalog",
                 schema="schema",
-                source_bucket="s3://bucket/",  # Not GCS
+                source_bucket="http://invalid-protocol/",  # Invalid protocol
             )
+
+    def test_valid_source_paths(self):
+        """Test that all valid source path types are accepted."""
+        valid_paths = [
+            "gs://bucket/path/",
+            "s3://bucket/path/",
+            "s3a://bucket/path/",
+            "abfss://container@account.dfs.core.windows.net/path/",
+            "wasbs://container@account.blob.core.windows.net/path/",
+            "/Volumes/catalog/schema/volume/path/",
+        ]
+        for path in valid_paths:
+            config = ProjectConfig(
+                name="project",
+                catalog="catalog",
+                schema="schema",
+                source_path=path,
+            )
+            assert config.source_path == path.rstrip("/")
+
+    def test_workspace_host_valid(self):
+        """Test that valid workspace_host URLs are accepted."""
+        config = ProjectConfig(
+            name="project",
+            catalog="catalog",
+            schema="schema",
+            source_path="/Volumes/cat/schema/vol/",
+            workspace_host="https://adb-123456789.4.azuredatabricks.net/",
+        )
+        # Trailing slash should be stripped
+        assert config.workspace_host == "https://adb-123456789.4.azuredatabricks.net"
+
+    def test_workspace_host_invalid(self):
+        """Test that invalid workspace_host URLs are rejected."""
+        with pytest.raises(ValidationError):
+            ProjectConfig(
+                name="project",
+                catalog="catalog",
+                schema="schema",
+                source_path="/Volumes/cat/schema/vol/",
+                workspace_host="http://not-https.com",  # Must be HTTPS
+            )
+
+    def test_workspace_host_optional(self):
+        """Test that workspace_host is optional."""
+        config = ProjectConfig(
+            name="project",
+            catalog="catalog",
+            schema="schema",
+            source_path="/Volumes/cat/schema/vol/",
+        )
+        assert config.workspace_host is None
 
 
 class TestAlieConfig:

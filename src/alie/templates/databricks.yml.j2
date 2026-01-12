@@ -3,6 +3,11 @@
 
 bundle:
   name: {{ project.name }}-ingestion
+{% if project.workspace_host %}
+
+workspace:
+  host: {{ project.workspace_host }}
+{% endif %}
 
 variables:
   catalog:
@@ -26,6 +31,11 @@ variables:
 
 include:
   - resources/*.yml
+
+sync:
+  include:
+    - src/**/*.sql
+    - src/**/*.py
 
 targets:
   # Local development - personal sandbox

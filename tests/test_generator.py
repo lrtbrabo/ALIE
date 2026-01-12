@@ -132,7 +132,7 @@ class TestGenerator:
 
         # Check key elements
         assert "CREATE OR REFRESH STREAMING TABLE" in content
-        assert "${catalog}.${raw_schema}.customers_raw" in content
+        assert "customers_raw" in content  # Table name without catalog/schema prefix (LSDP uses pipeline settings)
         assert "pipelines.reset.allowed" in content
         assert "read_files" in content
         assert "${source_bucket}/customers/" in content

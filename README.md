@@ -6,7 +6,7 @@ A configuration-driven code generator that produces LSDP (Lakeflow Spark Declara
 
 ALIE generates complete Databricks pipelines from simple YAML configuration, including:
 
-- **Raw ingestion tables** - Auto Loader from GCS
+- **Raw ingestion tables** - Auto Loader from cloud storage or Unity Catalog Volumes
 - **Validation layer** - Data quality with quarantine support
 - **Transactional tables** - CDC with SCD Type 1 and soft delete
 - **Databricks Asset Bundles** - Complete bundle configuration
@@ -21,7 +21,8 @@ pip install alie-generator
 Or install from source:
 
 ```bash
-cd alie_generator
+git clone https://github.com/lrtbrabo/ALIE.git
+cd ALIE
 pip install -e .
 ```
 
@@ -45,7 +46,8 @@ project:
   name: order_management
   catalog: my_catalog
   schema: ingestion
-  source_bucket: gs://my-bucket/data/
+  source_path: /Volumes/my_catalog/ingestion/raw_data
+  workspace_host: https://adb-123456789.4.azuredatabricks.net  # Optional
 
 tables:
   - name: customers
@@ -93,8 +95,8 @@ databricks bundle validate -t local
 # Deploy
 databricks bundle deploy -t local
 
-# Run pipeline
-databricks bundle run -t local order_management_pipeline
+# Run the job (which triggers the pipeline)
+databricks bundle run -t local order_management_job
 ```
 
 ## Generated Project Structure
@@ -110,9 +112,8 @@ generated_project/
 │   │   ├── customers_raw.sql      # Raw ingestion
 │   │   └── orders_raw.sql
 │   ├── validation/                # Only if validation enabled
-│   │   ├── customers_validated.sql
-│   │   ├── customers_quarantine.sql
-│   │   └── orders_validated.sql
+│   │   ├── orders_validated.sql
+│   │   └── orders_quarantine.sql
 │   └── silver/
 │       ├── customers.sql          # CDC to transactional
 │       └── orders.sql
@@ -125,15 +126,28 @@ generated_project/
 
 ## Configuration Reference
 
+For complete configuration documentation, see **[docs/CONFIG_REFERENCE.md](docs/CONFIG_REFERENCE.md)**.
+
 ### Project Configuration
 
 ```yaml
 project:
-  name: my_project                        # Project identifier (required)
-  catalog: my_catalog                     # Unity Catalog name (required)
-  schema: ingestion                       # Target schema (required)
-  source_bucket: gs://bucket/path/        # GCS bucket base path (required)
+  name: my_project                              # Project identifier (required)
+  catalog: my_catalog                           # Unity Catalog name (required)
+  schema: ingestion                             # Target schema (required)
+  source_path: /Volumes/catalog/schema/volume/  # Source data path (required)
+  workspace_host: https://...databricks.net     # Workspace URL (optional)
 ```
+
+### Supported Storage
+
+| Type | Prefix | Example |
+|------|--------|---------|
+| **Unity Catalog Volumes** (recommended) | `/Volumes/` | `/Volumes/catalog/schema/volume/` |
+| Google Cloud Storage | `gs://` | `gs://bucket/path/` |
+| Amazon S3 | `s3://` | `s3://bucket/path/` |
+| Azure Data Lake Gen2 | `abfss://` | `abfss://container@account.dfs.core.windows.net/` |
+| Azure Blob Storage | `wasbs://` | `wasbs://container@account.blob.core.windows.net/` |
 
 ### Defaults
 
@@ -156,7 +170,7 @@ defaults:
 ```yaml
 tables:
   - name: customers                       # Table name (required)
-    source_path: customers/               # Relative to source_bucket (required)
+    source_path: customers/               # Relative to source_path (required)
     primary_key: customer_id              # Primary key column(s) (required)
     sequence_by: updated_at               # Ordering column for CDC (required)
     operation_column: operation           # Column with INSERT/UPDATE/DELETE (required)
@@ -165,30 +179,13 @@ tables:
     format: parquet                       # Override default format
 
     # Schema options (choose ONE):
-    # Option 1: Explicit schema (no inference)
-    schema: "customer_id STRING, name STRING, email STRING, amount DECIMAL(10,2), updated_at TIMESTAMP, operation STRING"
-
-    # Option 2: Schema hints (inference + type overrides)
-    schema_hints:                         # Type hints for specific columns
-      customer_id: STRING
+    schema: "col1 TYPE, col2 TYPE"        # Explicit schema (no inference)
+    schema_hints:                         # Type hints (with inference)
       amount: "DECIMAL(10,2)"
 
-    # Optional validation
-    validation:
-      rules:
-        - name: valid_id
-          condition: "customer_id IS NOT NULL"
-        - name: valid_email
-          condition: "email LIKE '%@%'"
-      on_failure: quarantine              # See "Validation Failure Modes" below
-
-    # Optional transforms
-    transform:
-      expressions:                        # SQL expressions
-        full_name: "CONCAT(first_name, ' ', last_name)"
-        order_date: "CAST(order_timestamp AS DATE)"
-      # OR
-      python_file: transforms/custom.py   # Python transform file
+    # Optional features
+    validation: { ... }                   # Data quality rules
+    transform: { ... }                    # Column transformations
 ```
 
 ## CLI Commands
@@ -226,12 +223,12 @@ alie generate -o ./output      # Custom output directory
 ## Data Flow
 
 ```
-GCS Source
+Source (Volume/Cloud Storage)
     │
     ▼
 ┌─────────────────────────────────────────────────────────────┐
 │ STREAMING TABLE: {table}_raw                                │
-│ - Auto Loader ingestion from GCS                            │
+│ - Auto Loader ingestion                                     │
 │ - Adds: processing_time, source_file, source_path           │
 └─────────────────────────────────────────────────────────────┘
     │
@@ -257,109 +254,76 @@ GCS Source
 ALIE supports three schema modes for Auto Loader ingestion:
 
 ### 1. Full Inference (Default)
-When no schema is specified, Auto Loader infers all column types:
 ```yaml
 tables:
   - name: customers
     source_path: customers/
-    # No schema or schema_hints → full inference
+    # No schema specified - Auto Loader infers all types
 ```
 
-### 2. Explicit Schema (No Inference)
-Define the complete schema upfront for strict typing:
+### 2. Explicit Schema
 ```yaml
 tables:
   - name: customers
     source_path: customers/
-    primary_key: customer_id
-    sequence_by: updated_at
-    operation_column: operation
     schema: "customer_id STRING, name STRING, amount DECIMAL(10,2), updated_at TIMESTAMP, operation STRING"
 ```
-This disables inference entirely (`inferColumnTypes: false`).
 
-**Important:** When using explicit schema, all required columns must be included:
-- `primary_key` column(s)
-- `sequence_by` column
-- `operation_column`
-
-### 3. Schema Hints (Inference + Overrides)
-Let Auto Loader infer most types, but override specific columns:
+### 3. Schema Hints
 ```yaml
 tables:
   - name: customers
     source_path: customers/
     schema_hints:
-      customer_id: STRING      # Force STRING instead of inferred type
-      amount: "DECIMAL(10,2)"  # Force DECIMAL precision
+      customer_id: STRING
+      amount: "DECIMAL(10,2)"
 ```
 
-**Note:** `schema` and `schema_hints` are mutually exclusive.
+> **Note:** `schema` and `schema_hints` are mutually exclusive.
 
 ## Validation Failure Modes
 
-The `on_failure` option controls what happens to records that fail validation:
-
 | Mode | Behavior |
 |------|----------|
-| `quarantine` | Invalid records are filtered out and saved to a separate `{table}_quarantine` table for review |
-| `drop` | Invalid records are silently filtered out (no quarantine table created) |
-| `warn` | Invalid records flow through to the target table, but data quality warnings are logged |
-
-```yaml
-validation:
-  rules:
-    - name: valid_amount
-      condition: "amount > 0"
-  on_failure: quarantine  # or "drop" or "warn"
-```
+| `quarantine` | Invalid records saved to `{table}_quarantine` for review |
+| `drop` | Invalid records silently filtered |
+| `warn` | Records pass through with warnings logged |
 
 ## Soft Delete Handling
 
-ALIE implements soft delete by transforming DELETE operations into updates:
+DELETE operations are transformed into updates:
 
-- DELETE operations set `is_deleted = true` and `deleted_at = current_timestamp()`
+- Sets `is_deleted = true` and `deleted_at = current_timestamp()`
 - Records remain in the table for audit purposes
-- Query active records with `WHERE is_deleted = false`
+- Query active records: `WHERE is_deleted = false`
 
-## Python Transforms
+## Transforms
 
-For complex transformations beyond SQL expressions, use a Python file:
-
+### SQL Expressions
 ```yaml
-tables:
-  - name: orders
-    source_path: orders/
-    primary_key: order_id
-    sequence_by: order_timestamp
-    operation_column: operation
-    transform:
-      python_file: transforms/orders.py
+transform:
+  expressions:
+    full_name: "CONCAT(first_name, ' ', last_name)"
+    price_with_tax: "price * 1.1"
 ```
 
-Create the transform function in the specified path:
+### Python Transforms
+```yaml
+transform:
+  python_file: transforms/custom.py
+```
 
 ```python
-# transforms/orders.py
+# transforms/custom.py
 from pyspark.sql import DataFrame
 from pyspark.sql.functions import col, when, lit
 
 def transform(df: DataFrame) -> DataFrame:
-    """Transform function receives DataFrame, returns transformed DataFrame.
-
-    This function is called after reading from the source table and before
-    applying soft delete logic. Add computed columns or modify existing ones.
-    """
     return df.withColumn(
-        "order_category",
-        when(col("amount") > 1000, lit("high_value"))
-        .otherwise(lit("standard"))
+        "category",
+        when(col("amount") > 1000, lit("high")).otherwise(lit("standard"))
     )
 ```
-
-When using Python transforms, ALIE generates:
-1. An intermediate `{table}_transformed` streaming table with the `@dp.table()` decorator
-2. A CDC flow from the intermediate table to the target table
 
 ## Regeneration
 
@@ -372,7 +336,6 @@ Use `--dry-run` to preview changes before generating.
 
 ## Limitations
 
-- GCS sources only (Google Cloud Storage)
 - SCD Type 1 only (no Type 2 yet)
 - Single pipeline per project
 - Tables processed independently (no foreign key validation)
@@ -386,34 +349,46 @@ pip install -e ".[dev]"
 pytest
 ```
 
-The test suite includes 91 tests covering:
+The test suite includes 116 tests covering:
 
 | Test File | Coverage |
 |-----------|----------|
-| `test_models.py` | Pydantic model validation, schema/hints mutual exclusivity |
+| `test_models.py` | Pydantic model validation, schema/hints, workspace_host |
 | `test_config.py` | YAML loading, config validation |
 | `test_generator.py` | Code generation, template rendering |
-| `test_integration.py` | End-to-end tests, CLI, idempotency, cross-file consistency |
+| `test_integration.py` | End-to-end tests, CLI, idempotency |
 
 ### Project Structure
 
 ```
-alie/
+ALIE/
 ├── pyproject.toml
+├── README.md
+├── docs/
+│   └── CONFIG_REFERENCE.md    # Full configuration reference
 ├── src/
 │   └── alie/
 │       ├── __init__.py
-│       ├── cli.py           # CLI commands
-│       ├── config.py        # Config loading/validation
-│       ├── generator.py     # Code generation
-│       ├── models.py        # Pydantic models
-│       └── templates/       # Jinja2 templates
-└── tests/
-    ├── test_models.py       # Model validation tests
-    ├── test_config.py       # Config loading tests
-    ├── test_generator.py    # Generation tests
-    └── test_integration.py  # Integration & CLI tests
+│       ├── cli.py             # CLI commands
+│       ├── config.py          # Config loading/validation
+│       ├── generator.py       # Code generation
+│       ├── models.py          # Pydantic models
+│       └── templates/         # Jinja2 templates
+├── tests/
+│   ├── test_models.py
+│   ├── test_config.py
+│   ├── test_generator.py
+│   └── test_integration.py
+├── test-project/              # Example project
+└── test-project-2/            # Example with different schema
 ```
+
+## Documentation
+
+- **[Configuration Reference](docs/CONFIG_REFERENCE.md)** - Complete alie.yml schema
+- **[Databricks Auto Loader](https://docs.databricks.com/ingestion/auto-loader/)** - Source ingestion
+- **[Lakeflow Declarative Pipelines](https://docs.databricks.com/workflows/delta-live-tables/)** - Pipeline framework
+- **[Databricks Asset Bundles](https://docs.databricks.com/dev-tools/bundles/)** - Deployment
 
 ## License
 

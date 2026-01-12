@@ -149,7 +149,7 @@ class TestValidateConfig:
               name: test
               catalog: my_catalog
               schema: schema
-              source_bucket: s3://wrong-protocol/  # Should be gs://
+              source_bucket: http://invalid-protocol/  # Invalid protocol
 
             tables:
               - name: table1
