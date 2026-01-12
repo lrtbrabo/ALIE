@@ -93,11 +93,11 @@ class Generator:
         if table.uses_python_transform:
             trans_template = self.env.get_template("transactional_table_python.py.j2")
             trans_content = trans_template.render(**ctx)
-            result.add_file(f"src/silver/{table.name}.py", trans_content)
+            result.add_file(f"src/serving/{table.name}.py", trans_content)
         else:
             trans_template = self.env.get_template("transactional_table.sql.j2")
             trans_content = trans_template.render(**ctx)
-            result.add_file(f"src/silver/{table.name}.sql", trans_content)
+            result.add_file(f"src/serving/{table.name}.sql", trans_content)
 
     def _generate_bundle_config(self, result: GenerationResult) -> None:
         """Generate databricks.yml bundle configuration."""

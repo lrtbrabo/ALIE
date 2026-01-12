@@ -86,7 +86,7 @@ class TestGenerator:
         assert "src/bronze/customers_raw.sql" in file_paths
 
         # Transactional table
-        assert "src/silver/customers.sql" in file_paths
+        assert "src/serving/customers.sql" in file_paths
 
         # Bundle config
         assert "databricks.yml" in file_paths
@@ -152,7 +152,7 @@ class TestGenerator:
         result = generator.generate()
 
         # Find transactional table content
-        trans_file = next(f for f in result.files if f.path == "src/silver/customers.sql")
+        trans_file = next(f for f in result.files if f.path == "src/serving/customers.sql")
         content = trans_file.content
 
         # Check key elements
@@ -269,7 +269,7 @@ class TestGenerateProject:
         # Files should be written
         assert (tmp_path / "databricks.yml").exists()
         assert (tmp_path / "src" / "bronze" / "customers_raw.sql").exists()
-        assert (tmp_path / "src" / "silver" / "customers.sql").exists()
+        assert (tmp_path / "src" / "serving" / "customers.sql").exists()
         assert (tmp_path / "resources" / "pipeline.yml").exists()
         assert (tmp_path / ".github" / "workflows" / "validate.yml").exists()
 

@@ -22,16 +22,16 @@ resources:
       # SQL/Python source files
       libraries:
         - file:
-            path: ../src/bronze/
+            path: ../src/bronze/*.sql
 {% if has_validation %}
         - file:
-            path: ../src/validation/
+            path: ../src/validation/*.sql
 {% endif %}
         - file:
-            path: ../src/silver/
+            path: ../src/serving/*.sql
 {% if has_python_transforms %}
         - file:
-            path: ../src/transforms/
+            path: ../src/serving/*.py
 {% endif %}
 
       # Pass variables to pipeline code

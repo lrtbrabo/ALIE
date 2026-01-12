@@ -424,10 +424,13 @@ class TestCrossFileConsistency:
                 lib_path = lib["file"]["path"]
                 # Pipeline paths are relative from resources/ dir, so they use ../src/
                 # Generated file paths are from project root, so they use src/
-                # Normalize by removing ../ prefix
-                normalized_path = lib_path.lstrip("./").lstrip("../").rstrip("/")
-                # Check that at least one file exists in this path
-                path_has_files = any(p.startswith(normalized_path) for p in generated_paths)
+                # Normalize by removing ../ prefix and glob pattern
+                normalized_path = lib_path.lstrip("./").lstrip("../")
+                # Remove glob pattern (e.g., *.sql) to get directory
+                if "/" in normalized_path:
+                    normalized_path = normalized_path.rsplit("/", 1)[0]
+                # Check that at least one file exists in this directory
+                path_has_files = any(p.startswith(normalized_path + "/") for p in generated_paths)
                 assert path_has_files, (
                     f"Pipeline references {lib_path} (normalized: {normalized_path}) "
                     f"but no files generated there. Generated: {generated_paths}"
@@ -446,7 +449,7 @@ class TestCrossFileConsistency:
             assert f"{table.name}_raw" in raw_file.content
 
             # Silver table should always exist
-            silver_path = f"src/silver/{table.name}.sql"
+            silver_path = f"src/serving/{table.name}.sql"
             silver_file = next((f for f in result.files if f.path == silver_path), None)
             assert silver_file is not None, f"Missing silver file for {table.name}"
 
@@ -515,7 +518,7 @@ class TestFullScenario:
         # Check directory structure
         expected_dirs = [
             "src/bronze",
-            "src/silver",
+            "src/serving",
             "src/validation",
             "resources",
             ".github/workflows",
@@ -538,7 +541,7 @@ class TestFullScenario:
         # Every table should have raw and silver
         for table in full_config.tables:
             assert f"src/bronze/{table.name}_raw.sql" in paths
-            assert f"src/silver/{table.name}.sql" in paths
+            assert f"src/serving/{table.name}.sql" in paths
 
         # Check specific table features
         # Table with validation should have validation layer
@@ -547,7 +550,7 @@ class TestFullScenario:
 
         # Table with composite key should still work
         order_items_file = next(
-            f for f in result.files if "order_items" in f.path and "silver" in f.path
+            f for f in result.files if "order_items" in f.path and "serving" in f.path
         )
         # Composite key should appear in KEYS clause
         assert "order_id" in order_items_file.content
@@ -723,7 +726,7 @@ class TestCLI:
             assert result.exit_code == 0, f"Generate failed: {result.output}"
             assert Path("databricks.yml").exists()
             assert Path("src/bronze").is_dir()
-            assert Path("src/silver").is_dir()
+            assert Path("src/serving").is_dir()
 
     def test_cli_generate_dry_run(self, tmp_path: Path, config_yaml_content: str):
         """CLI generate --dry-run should not create files."""
@@ -1140,7 +1143,7 @@ class TestOnFailureModes:
         assert any("quarantine_test_validated.sql" in p for p in file_paths)
 
         # Silver table should filter valid records
-        silver_file = next(f for f in result.files if f.path == "src/silver/quarantine_test.sql")
+        silver_file = next(f for f in result.files if f.path == "src/serving/quarantine_test.sql")
         assert "WHERE is_valid = true" in silver_file.content
 
     def test_on_failure_drop_no_quarantine_table(self, tmp_path: Path):
@@ -1178,7 +1181,7 @@ class TestOnFailureModes:
         assert any("drop_test_validated.sql" in p for p in file_paths)
 
         # Silver table should still filter valid records
-        silver_file = next(f for f in result.files if f.path == "src/silver/drop_test.sql")
+        silver_file = next(f for f in result.files if f.path == "src/serving/drop_test.sql")
         assert "WHERE is_valid = true" in silver_file.content
 
     def test_on_failure_warn_no_filter(self, tmp_path: Path):
@@ -1214,7 +1217,7 @@ class TestOnFailureModes:
         assert not any("quarantine" in p for p in file_paths)
 
         # Silver table should NOT filter and should have EXPECT
-        silver_file = next(f for f in result.files if f.path == "src/silver/warn_test.sql")
+        silver_file = next(f for f in result.files if f.path == "src/serving/warn_test.sql")
         assert "WHERE is_valid = true" not in silver_file.content
         assert "EXPECT" in silver_file.content
         assert "ON VIOLATION WARN" in silver_file.content
@@ -1467,7 +1470,7 @@ class TestFeatureCombinations:
         assert any("schema_validation_raw.sql" in p for p in file_paths)
         assert any("schema_validation_validated.sql" in p for p in file_paths)
         assert any("schema_validation_quarantine.sql" in p for p in file_paths)
-        assert any("schema_validation.sql" in p and "silver" in p for p in file_paths)
+        assert any("schema_validation.sql" in p and "serving" in p for p in file_paths)
 
         # Raw should have explicit schema
         raw_file = next(f for f in result.files if "schema_validation_raw.sql" in f.path)
@@ -1511,7 +1514,7 @@ class TestFeatureCombinations:
 
         # Silver table should have transform AND read from validated
         silver_file = next(
-            f for f in result.files if f.path == "src/silver/transform_validation.sql"
+            f for f in result.files if f.path == "src/serving/transform_validation.sql"
         )
         assert "value * 2 AS computed" in silver_file.content
         assert "_validated" in silver_file.content
