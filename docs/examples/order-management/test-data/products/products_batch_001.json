@@ -1,0 +1,4 @@
+{"product_id": "P001", "brand": "Apple", "product_name": "iPhone 15", "price": 999.00, "modified_at": "2024-01-15T09:00:00Z", "operation": "INSERT"}
+{"product_id": "P002", "brand": "Samsung", "product_name": "Galaxy S24", "price": 899.00, "modified_at": "2024-01-15T09:30:00Z", "operation": "INSERT"}
+{"product_id": "P003", "brand": "Google", "product_name": "Pixel 8", "price": 699.00, "modified_at": "2024-01-15T10:00:00Z", "operation": "INSERT"}
+{"product_id": "P001", "brand": "Apple", "product_name": "iPhone 15 Pro", "price": 1199.00, "modified_at": "2024-01-15T11:00:00Z", "operation": "UPDATE"}

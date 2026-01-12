@@ -365,7 +365,10 @@ ALIE/
 ├── pyproject.toml
 ├── README.md
 ├── docs/
-│   └── CONFIG_REFERENCE.md    # Full configuration reference
+│   ├── CONFIG_REFERENCE.md    # Full configuration reference
+│   └── examples/
+│       ├── order-management/  # Basic example with validation & transforms
+│       └── sales-analytics/   # Example with different schema
 ├── src/
 │   └── alie/
 │       ├── __init__.py
@@ -374,18 +377,18 @@ ALIE/
 │       ├── generator.py       # Code generation
 │       ├── models.py          # Pydantic models
 │       └── templates/         # Jinja2 templates
-├── tests/
-│   ├── test_models.py
-│   ├── test_config.py
-│   ├── test_generator.py
-│   └── test_integration.py
-├── test-project/              # Example project
-└── test-project-2/            # Example with different schema
+└── tests/
+    ├── test_models.py
+    ├── test_config.py
+    ├── test_generator.py
+    └── test_integration.py
 ```
 
 ## Documentation
 
 - **[Configuration Reference](docs/CONFIG_REFERENCE.md)** - Complete alie.yml schema
+- **[Order Management Example](docs/examples/order-management/)** - Basic pipeline with validation and transforms
+- **[Sales Analytics Example](docs/examples/sales-analytics/)** - Pipeline with different schema configuration
 - **[Databricks Auto Loader](https://docs.databricks.com/ingestion/auto-loader/)** - Source ingestion
 - **[Lakeflow Declarative Pipelines](https://docs.databricks.com/workflows/delta-live-tables/)** - Pipeline framework
 - **[Databricks Asset Bundles](https://docs.databricks.com/dev-tools/bundles/)** - Deployment

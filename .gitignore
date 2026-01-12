@@ -50,5 +50,5 @@ Thumbs.db
 # Local overrides
 *.local
 
-# Test projects
-test-project/
+# Generated output (when testing locally)
+output/
