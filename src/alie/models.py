@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Union
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
-
 
 # Valid Spark SQL types for schema hints
 VALID_SPARK_TYPES = {
@@ -113,11 +112,11 @@ class ValidationConfig(BaseModel):
 class TransformConfig(BaseModel):
     """Configuration for data transformations."""
 
-    expressions: Optional[Dict[str, str]] = None
-    python_file: Optional[str] = None
+    expressions: dict[str, str] | None = None
+    python_file: str | None = None
 
     @model_validator(mode="after")
-    def validate_transform_options(self) -> "TransformConfig":
+    def validate_transform_options(self) -> TransformConfig:
         if self.expressions and self.python_file:
             raise ValueError("Cannot specify both 'expressions' and 'python_file'")
         if not self.expressions and not self.python_file:
@@ -126,7 +125,7 @@ class TransformConfig(BaseModel):
 
     @field_validator("expressions")
     @classmethod
-    def validate_expressions(cls, v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
+    def validate_expressions(cls, v: dict[str, str] | None) -> dict[str, str] | None:
         if v:
             for col_name in v:
                 if not is_valid_sql_identifier(col_name):
@@ -139,18 +138,18 @@ class TableConfig(BaseModel):
 
     name: str
     source_path: str
-    primary_key: Union[str, List[str]]
+    primary_key: str | list[str]
     sequence_by: str
     operation_column: str = "operation"
-    format: Optional[str] = None  # None means use defaults.format
-    schema: Optional[str] = None
-    schema_hints: Optional[Dict[str, str]] = None
-    validation: Optional[ValidationConfig] = None
-    transform: Optional[TransformConfig] = None
-    soft_delete: Optional[SoftDeleteConfig] = None
+    format: str | None = None  # None means use defaults.format
+    schema: str | None = None
+    schema_hints: dict[str, str] | None = None
+    validation: ValidationConfig | None = None
+    transform: TransformConfig | None = None
+    soft_delete: SoftDeleteConfig | None = None
 
     @model_validator(mode="after")
-    def validate_schema_options(self) -> "TableConfig":
+    def validate_schema_options(self) -> TableConfig:
         """Ensure schema and schema_hints are mutually exclusive, and validate required columns."""
         if self.schema and self.schema_hints:
             raise ValueError(
@@ -163,7 +162,9 @@ class TableConfig(BaseModel):
             schema_columns = self._extract_schema_columns(self.schema)
 
             # Check primary key columns
-            pk_columns = [self.primary_key] if isinstance(self.primary_key, str) else self.primary_key
+            pk_columns = (
+                [self.primary_key] if isinstance(self.primary_key, str) else self.primary_key
+            )
             for pk in pk_columns:
                 if pk not in schema_columns:
                     raise ValueError(
@@ -214,7 +215,7 @@ class TableConfig(BaseModel):
 
     @field_validator("schema")
     @classmethod
-    def validate_schema(cls, v: Optional[str]) -> Optional[str]:
+    def validate_schema(cls, v: str | None) -> str | None:
         """Validate schema DDL string format."""
         if v is None:
             return v
@@ -267,7 +268,7 @@ class TableConfig(BaseModel):
 
     @field_validator("format")
     @classmethod
-    def validate_format(cls, v: Optional[str]) -> Optional[str]:
+    def validate_format(cls, v: str | None) -> str | None:
         if v is None:
             return None
         if v.lower() not in VALID_FORMATS:
@@ -278,7 +279,7 @@ class TableConfig(BaseModel):
 
     @field_validator("primary_key")
     @classmethod
-    def validate_primary_key(cls, v: Union[str, List[str]]) -> Union[str, List[str]]:
+    def validate_primary_key(cls, v: str | list[str]) -> str | list[str]:
         keys = [v] if isinstance(v, str) else v
         for key in keys:
             if not is_valid_sql_identifier(key):
@@ -294,7 +295,7 @@ class TableConfig(BaseModel):
 
     @field_validator("schema_hints")
     @classmethod
-    def validate_schema_hints(cls, v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
+    def validate_schema_hints(cls, v: dict[str, str] | None) -> dict[str, str] | None:
         if v:
             for col_name, col_type in v.items():
                 if not is_valid_sql_identifier(col_name):
@@ -358,10 +359,10 @@ class ProjectConfig(BaseModel):
     catalog: str
     schema_name: str = Field(alias="schema")
     # Support both source_path (preferred) and source_bucket (backward compatible)
-    source_path: Optional[str] = Field(default=None)
-    source_bucket: Optional[str] = Field(default=None)
+    source_path: str | None = Field(default=None)
+    source_bucket: str | None = Field(default=None)
     # Optional workspace host URL for databricks.yml
-    workspace_host: Optional[str] = Field(default=None)
+    workspace_host: str | None = Field(default=None)
 
     @field_validator("name")
     @classmethod
@@ -386,18 +387,16 @@ class ProjectConfig(BaseModel):
 
     @field_validator("workspace_host")
     @classmethod
-    def validate_workspace_host(cls, v: Optional[str]) -> Optional[str]:
+    def validate_workspace_host(cls, v: str | None) -> str | None:
         if v is None:
             return None
         if not v.startswith("https://"):
-            raise ValueError(
-                f"workspace_host must be a valid HTTPS URL, got '{v}'"
-            )
+            raise ValueError(f"workspace_host must be a valid HTTPS URL, got '{v}'")
         # Remove trailing slash for consistency
         return v.rstrip("/")
 
     @model_validator(mode="after")
-    def validate_source_location(self) -> "ProjectConfig":
+    def validate_source_location(self) -> ProjectConfig:
         """Validate source path - supports Volumes and cloud storage."""
         # Handle backward compatibility: source_bucket -> source_path
         if self.source_path is None and self.source_bucket is not None:
@@ -408,11 +407,11 @@ class ProjectConfig(BaseModel):
         path = self.source_path
         valid_prefixes = (
             "/Volumes/",  # Unity Catalog Volumes (preferred, cloud-agnostic)
-            "gs://",      # Google Cloud Storage
-            "s3://",      # Amazon S3
-            "s3a://",     # Amazon S3 (Hadoop)
-            "abfss://",   # Azure Data Lake Storage Gen2
-            "wasbs://",   # Azure Blob Storage
+            "gs://",  # Google Cloud Storage
+            "s3://",  # Amazon S3
+            "s3a://",  # Amazon S3 (Hadoop)
+            "abfss://",  # Azure Data Lake Storage Gen2
+            "wasbs://",  # Azure Blob Storage
         )
 
         if not any(path.startswith(prefix) for prefix in valid_prefixes):
@@ -451,7 +450,7 @@ class AlieConfig(BaseModel):
 
         return v
 
-    def get_table(self, name: str) -> Optional[TableConfig]:
+    def get_table(self, name: str) -> TableConfig | None:
         """Get table configuration by name."""
         for table in self.tables:
             if table.name == name:

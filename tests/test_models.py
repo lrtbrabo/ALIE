@@ -6,7 +6,6 @@ from pydantic import ValidationError
 from alie.models import (
     AlieConfig,
     AutoloaderConfig,
-    DefaultsConfig,
     ProjectConfig,
     SoftDeleteConfig,
     TableConfig,
@@ -201,7 +200,10 @@ class TestTableConfig:
             operation_column="operation",
             schema="transaction_id STRING, amount DECIMAL(10,2), created_at TIMESTAMP, operation STRING",
         )
-        assert config.schema == "transaction_id STRING, amount DECIMAL(10,2), created_at TIMESTAMP, operation STRING"
+        assert (
+            config.schema
+            == "transaction_id STRING, amount DECIMAL(10,2), created_at TIMESTAMP, operation STRING"
+        )
         assert config.has_explicit_schema is True
         assert config.schema_hints is None
 
@@ -285,9 +287,7 @@ class TestTransformConfig:
     """Tests for TransformConfig model."""
 
     def test_expressions_only(self):
-        config = TransformConfig(
-            expressions={"full_name": "CONCAT(first, last)"}
-        )
+        config = TransformConfig(expressions={"full_name": "CONCAT(first, last)"})
         assert config.expressions is not None
         assert config.python_file is None
 

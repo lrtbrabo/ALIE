@@ -25,7 +25,7 @@ def load_yaml(path: Path) -> dict[str, Any]:
         raise ConfigError(f"Configuration file not found: {path}")
 
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             data = yaml.safe_load(f)
     except yaml.YAMLError as e:
         raise ConfigError(f"Invalid YAML in {path}: {e}") from e

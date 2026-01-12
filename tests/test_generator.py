@@ -132,7 +132,9 @@ class TestGenerator:
 
         # Check key elements
         assert "CREATE OR REFRESH STREAMING TABLE" in content
-        assert "customers_raw" in content  # Table name without catalog/schema prefix (LSDP uses pipeline settings)
+        assert (
+            "customers_raw" in content
+        )  # Table name without catalog/schema prefix (LSDP uses pipeline settings)
         assert "pipelines.reset.allowed" in content
         assert "read_files" in content
         assert "${source_bucket}/customers/" in content
@@ -150,9 +152,7 @@ class TestGenerator:
         result = generator.generate()
 
         # Find transactional table content
-        trans_file = next(
-            f for f in result.files if f.path == "src/silver/customers.sql"
-        )
+        trans_file = next(f for f in result.files if f.path == "src/silver/customers.sql")
         content = trans_file.content
 
         # Check key elements
@@ -174,9 +174,7 @@ class TestGenerator:
         result = generator.generate()
 
         # Find validated table content
-        validated_file = next(
-            f for f in result.files if "customers_validated.sql" in f.path
-        )
+        validated_file = next(f for f in result.files if "customers_validated.sql" in f.path)
         content = validated_file.content
 
         # Check validation elements
@@ -215,7 +213,10 @@ class TestGenerator:
         content = raw_file.content
 
         # Check explicit schema is used
-        assert 'schema => "transaction_id STRING, amount DECIMAL(10,2), status STRING, created_at TIMESTAMP, operation STRING"' in content
+        assert (
+            'schema => "transaction_id STRING, amount DECIMAL(10,2), status STRING, created_at TIMESTAMP, operation STRING"'
+            in content
+        )
         assert 'inferColumnTypes => "false"' in content
         # Should NOT have schemaHints when explicit schema is used
         assert "schemaHints" not in content
@@ -236,7 +237,7 @@ class TestGenerator:
         # Check inference mode is used
         assert 'inferColumnTypes => "true"' in content
         # Should NOT have explicit schema
-        assert 'schema =>' not in content
+        assert "schema =>" not in content
 
 
 class TestGenerateProject:

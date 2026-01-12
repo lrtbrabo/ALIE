@@ -6,7 +6,6 @@ from pathlib import Path
 
 import click
 from rich.console import Console
-from rich.panel import Panel
 from rich.table import Table
 
 from . import __version__
@@ -270,9 +269,7 @@ def generate(
     # Summary
     console.print()
     if dry_run:
-        console.print(
-            f"[green]✓ Would generate {len(result.files)} files[/green]"
-        )
+        console.print(f"[green]✓ Would generate {len(result.files)} files[/green]")
     else:
         console.print(f"[green]✓ Generated {len(result.files)} files[/green]")
 

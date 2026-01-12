@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
 from jinja2 import Environment, PackageLoader, select_autoescape
 
-from .models import AlieConfig, GeneratedFile, GenerationResult, TableConfig
+from .models import AlieConfig, GenerationResult, TableConfig
 
 
 class Generator:
@@ -88,9 +87,7 @@ class Generator:
             if table.validation and table.validation.on_failure == "quarantine":
                 quarantine_template = self.env.get_template("quarantine_table.sql.j2")
                 quarantine_content = quarantine_template.render(**ctx)
-                result.add_file(
-                    f"src/validation/{table.name}_quarantine.sql", quarantine_content
-                )
+                result.add_file(f"src/validation/{table.name}_quarantine.sql", quarantine_content)
 
         # Generate transactional table (SQL or Python based on transform)
         if table.uses_python_transform:

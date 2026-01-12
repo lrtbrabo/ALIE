@@ -22,7 +22,7 @@ from click.testing import CliRunner
 
 from alie.cli import main
 from alie.config import load_config
-from alie.generator import Generator, generate_project, init_project
+from alie.generator import Generator, generate_project
 from alie.models import (
     AlieConfig,
     AutoloaderConfig,
@@ -34,7 +34,6 @@ from alie.models import (
     ValidationConfig,
     ValidationRule,
 )
-
 
 # =============================================================================
 # Fixtures
@@ -280,28 +279,19 @@ class TestGeneratedFileSyntax:
             content = file.content
 
             # Every SQL file should have some kind of CREATE statement
-            has_create = (
-                "CREATE OR REFRESH STREAMING TABLE" in content
-                or "CREATE FLOW" in content
-            )
-            assert has_create, (
-                f"{file.path} missing CREATE statement.\n\nContent:\n{content}"
-            )
+            has_create = "CREATE OR REFRESH STREAMING TABLE" in content or "CREATE FLOW" in content
+            assert has_create, f"{file.path} missing CREATE statement.\n\nContent:\n{content}"
 
             # Should not have obvious Jinja2 artifacts
             assert "{{" not in content, f"{file.path} has unrendered Jinja2: {content}"
             assert "{%" not in content, f"{file.path} has unrendered Jinja2: {content}"
 
-    def test_databricks_yml_has_required_sections(
-        self, tmp_path: Path, full_config: AlieConfig
-    ):
+    def test_databricks_yml_has_required_sections(self, tmp_path: Path, full_config: AlieConfig):
         """databricks.yml should have required bundle configuration."""
         generator = Generator(full_config, tmp_path)
         result = generator.generate()
 
-        databricks_file = next(
-            (f for f in result.files if f.path == "databricks.yml"), None
-        )
+        databricks_file = next((f for f in result.files if f.path == "databricks.yml"), None)
         assert databricks_file is not None, "databricks.yml not generated"
 
         config = yaml.safe_load(databricks_file.content)
@@ -312,16 +302,12 @@ class TestGeneratedFileSyntax:
         assert "variables" in config, "Missing 'variables' section"
         assert "targets" in config, "Missing 'targets' section"
 
-    def test_pipeline_yml_has_required_sections(
-        self, tmp_path: Path, full_config: AlieConfig
-    ):
+    def test_pipeline_yml_has_required_sections(self, tmp_path: Path, full_config: AlieConfig):
         """pipeline.yml should have valid pipeline configuration."""
         generator = Generator(full_config, tmp_path)
         result = generator.generate()
 
-        pipeline_file = next(
-            (f for f in result.files if f.path == "resources/pipeline.yml"), None
-        )
+        pipeline_file = next((f for f in result.files if f.path == "resources/pipeline.yml"), None)
         assert pipeline_file is not None, "pipeline.yml not generated"
 
         config = yaml.safe_load(pipeline_file.content)
@@ -330,16 +316,12 @@ class TestGeneratedFileSyntax:
         assert "resources" in config, "Missing 'resources' section"
         assert "pipelines" in config["resources"], "Missing 'resources.pipelines'"
 
-    def test_workflow_files_are_valid_github_actions(
-        self, tmp_path: Path, full_config: AlieConfig
-    ):
+    def test_workflow_files_are_valid_github_actions(self, tmp_path: Path, full_config: AlieConfig):
         """GitHub Actions workflow files should have valid structure."""
         generator = Generator(full_config, tmp_path)
         result = generator.generate()
 
-        workflow_files = [
-            f for f in result.files if f.path.startswith(".github/workflows/")
-        ]
+        workflow_files = [f for f in result.files if f.path.startswith(".github/workflows/")]
         assert len(workflow_files) == 3, f"Expected 3 workflows, got {len(workflow_files)}"
 
         for file in workflow_files:
@@ -377,9 +359,7 @@ class TestTemplateRendering:
             f"Expected at least {expected_min_files} files, got {len(result.files)}"
         )
 
-    def test_all_templates_render_with_full_config(
-        self, tmp_path: Path, full_config: AlieConfig
-    ):
+    def test_all_templates_render_with_full_config(self, tmp_path: Path, full_config: AlieConfig):
         """All templates should render with all features enabled."""
         generator = Generator(full_config, tmp_path)
         result = generator.generate()
@@ -399,9 +379,7 @@ class TestTemplateRendering:
         assert "src/validation/users_validated.sql" not in file_paths
         assert "src/validation/products_validated.sql" not in file_paths
 
-    def test_template_variables_are_all_defined(
-        self, tmp_path: Path, full_config: AlieConfig
-    ):
+    def test_template_variables_are_all_defined(self, tmp_path: Path, full_config: AlieConfig):
         """No template should have undefined variable errors."""
         generator = Generator(full_config, tmp_path)
 
@@ -431,9 +409,7 @@ class TestCrossFileConsistency:
         generator = Generator(full_config, tmp_path)
         result = generator.generate()
 
-        pipeline_file = next(
-            f for f in result.files if f.path == "resources/pipeline.yml"
-        )
+        pipeline_file = next(f for f in result.files if f.path == "resources/pipeline.yml")
         pipeline_config = yaml.safe_load(pipeline_file.content)
 
         # Get all file paths
@@ -451,17 +427,13 @@ class TestCrossFileConsistency:
                 # Normalize by removing ../ prefix
                 normalized_path = lib_path.lstrip("./").lstrip("../").rstrip("/")
                 # Check that at least one file exists in this path
-                path_has_files = any(
-                    p.startswith(normalized_path) for p in generated_paths
-                )
+                path_has_files = any(p.startswith(normalized_path) for p in generated_paths)
                 assert path_has_files, (
                     f"Pipeline references {lib_path} (normalized: {normalized_path}) "
                     f"but no files generated there. Generated: {generated_paths}"
                 )
 
-    def test_table_names_consistent_across_files(
-        self, tmp_path: Path, full_config: AlieConfig
-    ):
+    def test_table_names_consistent_across_files(self, tmp_path: Path, full_config: AlieConfig):
         """Table names should be consistent in raw, validation, and silver layers."""
         generator = Generator(full_config, tmp_path)
         result = generator.generate()
@@ -481,12 +453,8 @@ class TestCrossFileConsistency:
             # Validation layer only if configured
             if table.has_validation:
                 validated_path = f"src/validation/{table.name}_validated.sql"
-                validated_file = next(
-                    (f for f in result.files if f.path == validated_path), None
-                )
-                assert validated_file is not None, (
-                    f"Missing validated file for {table.name}"
-                )
+                validated_file = next((f for f in result.files if f.path == validated_path), None)
+                assert validated_file is not None, f"Missing validated file for {table.name}"
 
     def test_variable_references_use_consistent_naming(
         self, tmp_path: Path, minimal_config: AlieConfig
@@ -496,7 +464,6 @@ class TestCrossFileConsistency:
         result = generator.generate()
 
         # Expected variable patterns in SQL
-        expected_vars = ["${catalog}", "${schema}", "${raw_schema}", "${source_bucket}"]
 
         sql_files = [f for f in result.files if f.path.endswith(".sql")]
         for file in sql_files:
@@ -505,6 +472,7 @@ class TestCrossFileConsistency:
 
             # Should not have ${ without closing }
             import re
+
             unclosed = re.findall(r"\$\{[^}]*$", content, re.MULTILINE)
             assert not unclosed, f"{file.path} has unclosed variable: {unclosed}"
 
@@ -517,9 +485,7 @@ class TestCrossFileConsistency:
 class TestFullScenario:
     """End-to-end test with complete configurations."""
 
-    def test_generate_and_write_full_project(
-        self, tmp_path: Path, config_yaml_content: str
-    ):
+    def test_generate_and_write_full_project(self, tmp_path: Path, config_yaml_content: str):
         """Generate a full project from YAML and verify all files are written."""
         # Write config file
         config_file = tmp_path / "alie.yml"
@@ -559,9 +525,7 @@ class TestFullScenario:
             full_path = tmp_path / dir_path
             assert full_path.is_dir(), f"Missing directory: {dir_path}"
 
-    def test_all_table_types_generate_correctly(
-        self, tmp_path: Path, full_config: AlieConfig
-    ):
+    def test_all_table_types_generate_correctly(self, tmp_path: Path, full_config: AlieConfig):
         """Each table type (minimal, validation, transform, etc.) generates correctly."""
         generator = Generator(full_config, tmp_path)
         result = generator.generate()
@@ -638,9 +602,7 @@ class TestIdempotency:
             result = generator.generate()
 
             for file in result.files:
-                hashes[file.path] = hashlib.md5(
-                    file.content.encode()
-                ).hexdigest()
+                hashes[file.path] = hashlib.md5(file.content.encode()).hexdigest()
 
         # Compare hashes
         assert hashes_run1 == hashes_run2, (
@@ -853,8 +815,7 @@ class TestEdgeCases:
     def test_multiple_validation_rules(self, tmp_path: Path):
         """Many validation rules should all appear in generated SQL."""
         rules = [
-            ValidationRule(name=f"rule_{i}", condition=f"col{i} IS NOT NULL")
-            for i in range(10)
+            ValidationRule(name=f"rule_{i}", condition=f"col{i} IS NOT NULL") for i in range(10)
         ]
 
         config = AlieConfig(
@@ -879,9 +840,7 @@ class TestEdgeCases:
         generator = Generator(config, tmp_path)
         result = generator.generate()
 
-        validated_file = next(
-            f for f in result.files if "validated_table_validated" in f.path
-        )
+        validated_file = next(f for f in result.files if "validated_table_validated" in f.path)
 
         # All rules should appear
         for i in range(10):
@@ -1015,10 +974,10 @@ class TestPythonSyntax:
         transforms_dir.mkdir()
         transform_file = transforms_dir / "orders.py"
         transform_file.write_text(
-            dedent('''
+            dedent("""
             def transform(df):
                 return df
-            ''')
+            """)
         )
 
         config = AlieConfig(
@@ -1344,9 +1303,7 @@ class TestSchemaEvolutionMode:
                 schema="sch",
                 source_bucket="gs://bucket/",
             ),
-            defaults=DefaultsConfig(
-                autoloader=AutoloaderConfig(schema_evolution_mode="rescue")
-            ),
+            defaults=DefaultsConfig(autoloader=AutoloaderConfig(schema_evolution_mode="rescue")),
             tables=[
                 TableConfig(
                     name="rescue_test",
@@ -1373,9 +1330,7 @@ class TestSchemaEvolutionMode:
                 schema="sch",
                 source_bucket="gs://bucket/",
             ),
-            defaults=DefaultsConfig(
-                autoloader=AutoloaderConfig(schema_evolution_mode="none")
-            ),
+            defaults=DefaultsConfig(autoloader=AutoloaderConfig(schema_evolution_mode="none")),
             tables=[
                 TableConfig(
                     name="none_test",
@@ -1496,9 +1451,7 @@ class TestFeatureCombinations:
                     operation_column="op",
                     schema="id STRING, value INT, ts TIMESTAMP, op STRING",
                     validation=ValidationConfig(
-                        rules=[
-                            ValidationRule(name="valid_value", condition="value > 0")
-                        ],
+                        rules=[ValidationRule(name="valid_value", condition="value > 0")],
                         on_failure="quarantine",
                     ),
                 )
@@ -1518,11 +1471,13 @@ class TestFeatureCombinations:
 
         # Raw should have explicit schema
         raw_file = next(f for f in result.files if "schema_validation_raw.sql" in f.path)
-        assert 'schema =>' in raw_file.content
+        assert "schema =>" in raw_file.content
         assert 'inferColumnTypes => "false"' in raw_file.content
 
         # Validated should have validation logic
-        validated_file = next(f for f in result.files if "schema_validation_validated.sql" in f.path)
+        validated_file = next(
+            f for f in result.files if "schema_validation_validated.sql" in f.path
+        )
         assert "is_valid" in validated_file.content
         assert "valid_value" in validated_file.content
 
@@ -1542,13 +1497,9 @@ class TestFeatureCombinations:
                     primary_key="id",
                     sequence_by="ts",
                     operation_column="op",
-                    transform=TransformConfig(
-                        expressions={"computed": "value * 2"}
-                    ),
+                    transform=TransformConfig(expressions={"computed": "value * 2"}),
                     validation=ValidationConfig(
-                        rules=[
-                            ValidationRule(name="valid_value", condition="value > 0")
-                        ],
+                        rules=[ValidationRule(name="valid_value", condition="value > 0")],
                         on_failure="drop",
                     ),
                 )
@@ -1559,7 +1510,9 @@ class TestFeatureCombinations:
         result = generator.generate()
 
         # Silver table should have transform AND read from validated
-        silver_file = next(f for f in result.files if f.path == "src/silver/transform_validation.sql")
+        silver_file = next(
+            f for f in result.files if f.path == "src/silver/transform_validation.sql"
+        )
         assert "value * 2 AS computed" in silver_file.content
         assert "_validated" in silver_file.content
         assert "WHERE is_valid = true" in silver_file.content
