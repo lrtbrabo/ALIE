@@ -230,9 +230,7 @@ class TestFindChangedTables:
         # Create state matching current config
         fingerprints = {}
         for table in multi_table_config.tables:
-            fp = compute_table_fingerprint(
-                table, multi_table_config.defaults, __version__
-            )
+            fp = compute_table_fingerprint(table, multi_table_config.defaults, __version__)
             fingerprints[table.name] = fp
 
         old_state = GenerationState(
@@ -256,9 +254,7 @@ class TestFindChangedTables:
         # Create state with different fingerprint for one table
         fingerprints = {}
         for table in multi_table_config.tables:
-            fp = compute_table_fingerprint(
-                table, multi_table_config.defaults, __version__
-            )
+            fp = compute_table_fingerprint(table, multi_table_config.defaults, __version__)
             fingerprints[table.name] = fp
 
         # Modify one fingerprint to simulate old config

@@ -174,15 +174,12 @@ def find_changed_tables(
     new: list[str] = []
 
     for table in config.tables:
-        current_fingerprint = compute_table_fingerprint(
-            table, config.defaults, __version__
-        )
+        current_fingerprint = compute_table_fingerprint(table, config.defaults, __version__)
 
         if table.name not in old_state.table_fingerprints:
             new.append(table.name)
         elif (
-            old_state.table_fingerprints[table.name].config_hash
-            != current_fingerprint.config_hash
+            old_state.table_fingerprints[table.name].config_hash != current_fingerprint.config_hash
         ):
             modified.append(table.name)
         else:
@@ -231,9 +228,7 @@ def build_state(
     # Build table fingerprints
     fingerprints: dict[str, TableFingerprint] = {}
     for table in config.tables:
-        fingerprints[table.name] = compute_table_fingerprint(
-            table, config.defaults, __version__
-        )
+        fingerprints[table.name] = compute_table_fingerprint(table, config.defaults, __version__)
 
     # Build file states with source table tracking
     files: dict[str, FileState] = {}
@@ -250,8 +245,7 @@ def build_state(
         # Shared files (databricks.yml, pipeline.yml, job.yml, workflows)
         # These are affected by all tables
         if not source_tables and any(
-            name in file.path
-            for name in ["databricks.yml", "pipeline.yml", "job.yml", "workflows"]
+            name in file.path for name in ["databricks.yml", "pipeline.yml", "job.yml", "workflows"]
         ):
             source_tables = [t.name for t in config.tables]
 

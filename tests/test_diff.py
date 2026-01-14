@@ -226,8 +226,6 @@ class TestDiffIntegration:
 
         # Verify diff content
         for change in modified:
-            diff = generate_unified_diff(
-                change.old_content, change.new_content, change.path
-            )
+            diff = generate_unified_diff(change.old_content, change.new_content, change.path)
             assert "-" in diff  # Has removals
             assert "+" in diff  # Has additions
