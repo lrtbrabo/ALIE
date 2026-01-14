@@ -186,6 +186,7 @@ tables:
     # Optional features
     validation: { ... }                   # Data quality rules
     transform: { ... }                    # Column transformations
+    reset_allowed: true                   # Allow full refresh (default: true)
 ```
 
 ## CLI Commands
@@ -216,7 +217,10 @@ Generate LSDP pipeline code from configuration.
 ```bash
 alie generate                  # Generate files
 alie generate --dry-run        # Preview without writing
-alie generate -v               # Verbose output
+alie generate --diff           # Show colored diff without writing
+alie generate --smart          # Show which tables changed
+alie generate --smart -v       # Verbose: list modified/new tables
+alie generate --force          # Regenerate all (ignore state)
 alie generate -o ./output      # Custom output directory
 ```
 
@@ -325,14 +329,44 @@ def transform(df: DataFrame) -> DataFrame:
     )
 ```
 
-## Regeneration
+## Smart Regeneration
+
+ALIE tracks generation state in `.alie/state.json` to detect configuration changes:
+
+```bash
+# Show what would change (colored unified diff)
+alie generate --diff
+
+# Show which tables have changed configuration
+alie generate --smart -v
+# Output: Smart regeneration: 2 unchanged, 1 modified, 1 new
+#   Modified: orders
+#   New: products
+
+# Force regenerate all tables (ignore state)
+alie generate --force
+```
+
+### Regeneration Behavior
 
 Running `alie generate` again:
 
 - **Overwrites** all generated files (SQL, YAML, workflows)
 - **Preserves** user files (`alie.yml`, `transforms/*.py`)
+- **Tracks state** in `.alie/state.json` for change detection
 
-Use `--dry-run` to preview changes before generating.
+### Schema Change Handling
+
+By default, tables allow full refresh for schema changes. For critical tables, disable this:
+
+```yaml
+tables:
+  - name: critical_data
+    source_path: critical/
+    primary_key: id
+    sequence_by: updated_at
+    reset_allowed: false  # Prevents accidental full refresh
+```
 
 ## Limitations
 
@@ -349,7 +383,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-The test suite includes 116 tests covering:
+The test suite includes 151 tests covering:
 
 | Test File | Coverage |
 |-----------|----------|
@@ -357,6 +391,8 @@ The test suite includes 116 tests covering:
 | `test_config.py` | YAML loading, config validation |
 | `test_generator.py` | Code generation, template rendering |
 | `test_integration.py` | End-to-end tests, CLI, idempotency |
+| `test_state.py` | State persistence, fingerprinting, change detection |
+| `test_diff.py` | Diff computation, unified diff generation |
 
 ### Project Structure
 
@@ -374,14 +410,18 @@ ALIE/
 │       ├── __init__.py
 │       ├── cli.py             # CLI commands
 │       ├── config.py          # Config loading/validation
+│       ├── diff.py            # Diff computation and display
 │       ├── generator.py       # Code generation
 │       ├── models.py          # Pydantic models
+│       ├── state.py           # State persistence and fingerprinting
 │       └── templates/         # Jinja2 templates
 └── tests/
     ├── test_models.py
     ├── test_config.py
     ├── test_generator.py
-    └── test_integration.py
+    ├── test_integration.py
+    ├── test_state.py
+    └── test_diff.py
 ```
 
 ## Documentation
