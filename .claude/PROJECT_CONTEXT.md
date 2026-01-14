@@ -67,6 +67,21 @@ AlieConfig
 - `GenerationState` - Complete state persisted to `.alie/state.json`
 - `FileChange` - Diff information (ADDED, MODIFIED, UNCHANGED)
 
+### `config.py` - Configuration Loading
+
+Handles YAML loading and validation:
+
+```python
+find_config_file()  # Searches current + 10 parent dirs for alie.yml or alie.yaml
+load_config(path)   # Load YAML → Pydantic validation → file validation
+validate_config()   # Returns (is_valid, errors) tuple
+```
+
+Key behaviors:
+- Supports both `alie.yml` and `alie.yaml` file names
+- Validates `python_file` references exist on disk
+- Raises `ConfigError` with detailed error messages
+
 ### `generator.py` - Code Generation
 
 Uses Jinja2 templates in `templates/` directory:
@@ -76,11 +91,17 @@ Uses Jinja2 templates in `templates/` directory:
 | `raw_table.sql.j2` | Bronze Auto Loader ingestion |
 | `validated_table.sql.j2` | Validation with is_valid flag |
 | `quarantine_table.sql.j2` | Failed validation records |
-| `serving_table.sql.j2` | CDC to transactional table |
+| `transactional_table.sql.j2` | CDC to serving table (SQL expressions) |
+| `transactional_table_python.py.j2` | CDC with Python transforms |
 | `databricks.yml.j2` | Asset bundle configuration |
 | `pipeline.yml.j2` | LSDP pipeline definition |
 | `job.yml.j2` | Job to run pipeline |
-| `workflow_*.yml.j2` | GitHub Actions workflows |
+| `alie.yml.j2` | Template config for `alie init` |
+| `validate.yml.j2` | GitHub Actions PR validation |
+| `deploy-dev.yml.j2` | GitHub Actions dev deployment |
+| `deploy-prod.yml.j2` | GitHub Actions prod deployment |
+
+**Generation is idempotent**: same config always produces identical output.
 
 ### `state.py` - Smart Regeneration (v0.3.0)
 
@@ -188,16 +209,52 @@ def minimal_config() -> AlieConfig:
 
 ### Template Variables Available
 
-In all templates:
-- `table` - TableConfig object
-- `project` - ProjectConfig object
-- `defaults` - DefaultsConfig object
-- `autoloader` - AutoloaderConfig object
-- `soft_delete` - SoftDeleteConfig object
+Built by `_get_table_context()` in generator.py:
+
+```python
+{
+    "table": resolved_table_config,      # TableConfig with defaults applied
+    "project": config.project,           # ProjectConfig
+    "defaults": config.defaults,         # DefaultsConfig
+    "autoloader": config.defaults.autoloader,  # AutoloaderConfig
+    "soft_delete": resolved_soft_delete, # SoftDeleteConfig (table or default)
+    "validation": table.validation,      # ValidationConfig or None
+    "transform": table.transform,        # TransformConfig or None
+}
+```
+
+Pipeline-level templates also get:
+- `has_validation` - bool, any table has validation
+- `has_python_transforms` - bool, any table uses python_file
+
+### Pipeline Variables (Bundle → SQL)
+
+The bundle passes these variables to SQL via pipeline configuration:
+
+```yaml
+configuration:
+  catalog: "${var.catalog}"
+  schema: "${var.schema}"
+  raw_schema: "${var.raw_schema}"      # For raw table schema isolation
+  source_bucket: "${var.source_bucket}"
+```
+
+SQL accesses them as: `${catalog}`, `${schema}`, `${source_bucket}`
 
 ---
 
 ## Edge Cases & Gotchas
+
+### Pydantic Field Aliases
+
+YAML field names differ from Python attribute names in some cases:
+
+| YAML Field | Python Attribute | Model |
+|------------|------------------|-------|
+| `schema` | `schema_name` | ProjectConfig |
+| `schema` | `table_schema` | TableConfig |
+
+This avoids conflicts with Python's `schema` keyword. Always use the Python attribute name in code.
 
 ### Schema vs Schema Hints
 
@@ -206,6 +263,15 @@ These are **mutually exclusive**:
 - `schema_hints`: Type overrides, inference still runs
 
 Validation ensures only one is specified.
+
+### Operation Column Values
+
+The `operation_column` should contain CDC operation indicators. Common patterns:
+- `INSERT`, `UPDATE`, `DELETE` (full words)
+- `I`, `U`, `D` (abbreviations)
+- Custom values work as long as DELETE detection matches
+
+Templates check for `'DELETE'` specifically for soft delete transformation.
 
 ### Primary Key Types
 
@@ -241,6 +307,48 @@ Validation rules must allow DELETE operations to pass:
 (amount > 0 OR op = 'DELETE')  -- DELETE bypasses validation
 ```
 
+### Validation Failure Modes
+
+| Mode | What Happens |
+|------|--------------|
+| `quarantine` | Invalid records go to `{table}_quarantine` table with `validation_errors` array |
+| `drop` | Invalid records silently filtered out (not written anywhere) |
+| `warn` | Records pass through, warnings logged (validation_errors still computed) |
+
+### Python Transform Files
+
+When using `python_file` in transforms:
+
+1. **File location**: Relative to `alie.yml`, typically `transforms/custom.py`
+2. **Validation**: `config.validate_files()` checks file exists at load time
+3. **Required function**: Must define `transform(df: DataFrame) -> DataFrame`
+4. **Generated output**: Creates `.py` file instead of `.sql` in `src/serving/`
+
+```python
+# transforms/my_transform.py
+from pyspark.sql import DataFrame
+from pyspark.sql.functions import col, when
+
+def transform(df: DataFrame) -> DataFrame:
+    return df.withColumn("category", when(col("amount") > 1000, "high").otherwise("low"))
+```
+
+### CDC Flow and Column Exclusions
+
+The `AUTO CDC` statement in serving tables excludes internal columns:
+
+```sql
+COLUMNS * EXCEPT (
+    _rescued_data,      -- Auto Loader rescue column
+    processing_time,    -- Added by raw layer
+    source_file,        -- Added by raw layer
+    source_path,        -- Added by raw layer
+    is_valid,           -- Added by validation (if present)
+    validation_errors,  -- Added by validation (if present)
+    {operation_column}  -- The CDC operation indicator
+)
+```
+
 ---
 
 ## Performance Considerations
@@ -273,6 +381,34 @@ Read(file1), Read(file2), Read(file3)
 
 ---
 
+## Examples Directory
+
+| Example | Purpose |
+|---------|---------|
+| `docs/examples/order-management/` | Basic pipeline with validation and SQL transforms |
+| `docs/examples/sales-analytics/` | Different schema configuration, multiple tables |
+
+Examples contain only `alie.yml` - run `alie generate` to create full project structure.
+
+---
+
+## workspace_host Configuration
+
+The optional `workspace_host` in ProjectConfig:
+
+```yaml
+project:
+  workspace_host: https://adb-123456789.4.azuredatabricks.net
+```
+
+**Used for**:
+- Generating correct workspace URLs in output
+- Future: Direct API integration for deployment
+
+**Not required** for local bundle deployment (`databricks bundle deploy`).
+
+---
+
 ## Future Enhancement Ideas
 
 1. **SCD Type 2 support** - Track historical changes
@@ -281,6 +417,8 @@ Read(file1), Read(file2), Read(file3)
 4. **Custom templates** - Allow users to override templates
 5. **Global reset_allowed default** - Set project-wide default in `defaults:`
 6. **Incremental smart regeneration** - Only regenerate changed table files
+7. **Direct Databricks deployment** - Use workspace_host for API deployment
+8. **Schema drift detection** - Compare generated schema with deployed tables
 
 ---
 
@@ -321,6 +459,76 @@ pytest tests/test_state.py -v -k "fingerprint"
 
 ---
 
+## Development Setup
+
+### From Source
+
+```bash
+git clone https://github.com/lrtbrabo/ALIE.git
+cd ALIE
+pip install -e ".[dev]"  # Installs with dev dependencies
+```
+
+### Verify Installation
+
+```bash
+pytest                    # Run all 151 tests
+ruff check src/           # Linting
+ruff format --check src/  # Format check
+mypy src/                 # Type checking
+```
+
+---
+
+## Release Process
+
+### 1. Bump Version (two files)
+
+```bash
+# src/alie/__init__.py
+__version__ = "0.X.Y"
+
+# pyproject.toml
+version = "0.X.Y"
+```
+
+### 2. Commit and Push
+
+```bash
+git add src/alie/__init__.py pyproject.toml
+git commit -m "Bump version to 0.X.Y"
+git push origin main
+```
+
+### 3. Create GitHub Release
+
+```bash
+gh release create v0.X.Y --title "v0.X.Y - Release Title" --notes "
+## What's New
+
+- Feature 1
+- Feature 2
+
+**Full Changelog**: https://github.com/lrtbrabo/ALIE/compare/v0.X.Z...v0.X.Y
+"
+```
+
+The CI/CD workflow automatically builds and attaches wheel/sdist to the release.
+
+---
+
+## Common User Mistakes
+
+| Mistake | Solution |
+|---------|----------|
+| Using both `schema` and `schema_hints` | Pick one - use `schema` for full control, `schema_hints` for type overrides |
+| Missing `operation_column` in explicit schema | Add the column to your schema DDL |
+| Python file not found | Path is relative to alie.yml, check `transforms/` folder exists |
+| Schema change fails pipeline | Use `reset_allowed: true` (default) or trigger full refresh manually |
+| Validation blocks DELETEs | Add `OR {op_col} = 'DELETE'` to validation conditions |
+
+---
+
 ## Contact & Contribution
 
 Repository: https://github.com/lrtbrabo/ALIE
@@ -331,3 +539,4 @@ When contributing:
 3. Run `mypy src/` for type checking
 4. Update tests for new features
 5. Update README.md for user-facing changes
+6. Update this document if you learn something important!
