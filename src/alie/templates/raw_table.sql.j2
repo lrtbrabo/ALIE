@@ -3,7 +3,7 @@
 CREATE OR REFRESH STREAMING TABLE {{ table.name }}_raw
   TBLPROPERTIES (
     "quality" = "raw",
-    "pipelines.reset.allowed" = false
+    "pipelines.reset.allowed" = {{ table.reset_allowed | default(true) | lower }}
   )
 AS SELECT
   *,

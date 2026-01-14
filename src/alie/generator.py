@@ -8,6 +8,7 @@ from typing import Any
 from jinja2 import Environment, PackageLoader, select_autoescape
 
 from .models import AlieConfig, GenerationResult, TableConfig
+from .state import build_state, save_state
 
 
 class Generator:
@@ -144,12 +145,18 @@ class Generator:
         deploy_prod_content = deploy_prod_template.render(project=self.config.project)
         result.add_file(".github/workflows/deploy-prod.yml", deploy_prod_content)
 
-    def write_files(self, result: GenerationResult, dry_run: bool = False) -> None:
+    def write_files(
+        self,
+        result: GenerationResult,
+        dry_run: bool = False,
+        persist_state: bool = True,
+    ) -> None:
         """Write generated files to disk.
 
         Args:
             result: Generation result containing files to write
             dry_run: If True, don't actually write files
+            persist_state: If True, save generation state to .alie/state.json
         """
         for file in result.files:
             file_path = self.output_dir / file.path
@@ -165,11 +172,17 @@ class Generator:
                 with open(file_path, "w", encoding="utf-8") as f:
                     f.write(file.content)
 
+        # Save generation state for smart regeneration
+        if not dry_run and persist_state:
+            state = build_state(self.config, result)
+            save_state(self.output_dir, state)
+
 
 def generate_project(
     config: AlieConfig,
     output_dir: Path,
     dry_run: bool = False,
+    save_state_file: bool = True,
 ) -> GenerationResult:
     """Generate a complete ALIE project.
 
@@ -177,6 +190,7 @@ def generate_project(
         config: Validated ALIE configuration
         output_dir: Directory to write generated files
         dry_run: If True, don't write files, just return what would be generated
+        save_state_file: If True, save state to .alie/state.json for smart regeneration
 
     Returns:
         GenerationResult with generated files and any errors/warnings
@@ -185,7 +199,7 @@ def generate_project(
     result = generator.generate()
 
     if result.success:
-        generator.write_files(result, dry_run=dry_run)
+        generator.write_files(result, dry_run=dry_run, persist_state=save_state_file)
 
     return result
 

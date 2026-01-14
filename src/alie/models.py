@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from typing import Literal
 
@@ -147,6 +149,7 @@ class TableConfig(BaseModel):
     validation: ValidationConfig | None = None
     transform: TransformConfig | None = None
     soft_delete: SoftDeleteConfig | None = None
+    reset_allowed: bool = True  # Allow full refresh by default for schema changes
 
     @model_validator(mode="after")
     def validate_schema_options(self) -> TableConfig:
@@ -518,3 +521,69 @@ class GenerationResult(BaseModel):
 
     def add_warning(self, warning: str) -> None:
         self.warnings.append(warning)
+
+
+# =============================================================================
+# State Tracking Models (for smart regeneration and diff preview)
+# =============================================================================
+
+
+class TableFingerprint(BaseModel):
+    """Fingerprint of a resolved table configuration.
+
+    Used to detect when a table's configuration has changed and needs regeneration.
+    The fingerprint includes the config hash and the ALIE version that generated it.
+    """
+
+    table_name: str
+    config_hash: str  # SHA256 of resolved TableConfig JSON
+    template_version: str  # ALIE version used to generate
+
+
+class FileState(BaseModel):
+    """State of a generated file.
+
+    Tracks the content hash and metadata for a generated file,
+    allowing detection of changes between generations.
+    """
+
+    path: str
+    content_hash: str  # SHA256 of file content
+    source_tables: list[str]  # Tables that contributed to this file
+    generated_at: datetime
+
+
+class GenerationState(BaseModel):
+    """Complete state of a generation run.
+
+    Persisted to .alie/state.json to enable smart regeneration
+    and change detection between runs.
+    """
+
+    version: str  # ALIE version
+    generated_at: datetime
+    config_hash: str  # SHA256 of entire alie.yml content
+    table_fingerprints: dict[str, TableFingerprint]  # table_name -> fingerprint
+    files: dict[str, FileState]  # path -> FileState
+
+
+class FileChangeType(str, Enum):
+    """Type of change detected for a file."""
+
+    ADDED = "added"
+    MODIFIED = "modified"
+    UNCHANGED = "unchanged"
+    DELETED = "deleted"  # File exists on disk but not in current generation
+
+
+class FileChange(BaseModel):
+    """Represents a change between generated and existing file.
+
+    Used by the diff module to display changes to the user.
+    """
+
+    path: str
+    change_type: FileChangeType
+    old_content: str | None = None  # Content on disk (None if new file)
+    new_content: str | None = None  # Generated content (None if deleted)
+    source_tables: list[str] = Field(default_factory=list)

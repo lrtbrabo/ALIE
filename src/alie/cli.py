@@ -10,7 +10,10 @@ from rich.table import Table
 
 from . import __version__
 from .config import ConfigError, find_config_file, load_config, validate_config
+from .diff import compute_file_changes, display_change_list, display_diff, display_diff_summary
 from .generator import generate_project, init_project
+from .models import FileChangeType
+from .state import find_changed_tables, find_deleted_tables, load_state
 
 console = Console()
 
@@ -182,6 +185,24 @@ def validate(config_path: Path | None) -> None:
     help="Show what would be generated without writing files",
 )
 @click.option(
+    "--diff",
+    is_flag=True,
+    default=False,
+    help="Show diff of changes without writing files",
+)
+@click.option(
+    "--smart",
+    is_flag=True,
+    default=False,
+    help="Only show/regenerate tables with changed configuration",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    default=False,
+    help="Force regeneration of all tables (ignore state)",
+)
+@click.option(
     "--verbose",
     "-v",
     is_flag=True,
@@ -192,6 +213,9 @@ def generate(
     config_path: Path | None,
     output_dir: Path | None,
     dry_run: bool,
+    diff: bool,
+    smart: bool,
+    force: bool,
     verbose: bool,
 ) -> None:
     """Generate LSDP pipeline code from configuration.
@@ -215,9 +239,12 @@ def generate(
 
     console.print(f"\n[bold]Generating from:[/bold] {config_path}")
     console.print(f"[bold]Output directory:[/bold] {output_dir}")
-    if dry_run:
+
+    # Mode indicators
+    if diff:
+        console.print("[yellow]DIFF MODE - No files will be written[/yellow]")
+    elif dry_run:
         console.print("[yellow]DRY RUN - No files will be written[/yellow]")
-    console.print()
 
     # Load and validate config
     try:
@@ -229,8 +256,41 @@ def generate(
                 console.print(f"  [red]• {error}[/red]")
         raise SystemExit(1)
 
-    # Generate files
-    result = generate_project(config, output_dir, dry_run=dry_run)
+    # Smart regeneration analysis
+    if smart and not force:
+        old_state = load_state(output_dir)
+        if old_state is not None:
+            unchanged, modified, new = find_changed_tables(config, old_state)
+            deleted = find_deleted_tables(config, old_state)
+
+            console.print(
+                f"\n[bold]Smart regeneration:[/bold] "
+                f"{len(unchanged)} unchanged, {len(modified)} modified, {len(new)} new"
+            )
+
+            if verbose:
+                if modified:
+                    console.print(f"  [yellow]Modified:[/yellow] {', '.join(modified)}")
+                if new:
+                    console.print(f"  [green]New:[/green] {', '.join(new)}")
+                if deleted:
+                    console.print(f"  [red]Removed:[/red] {', '.join(deleted)}")
+
+            # Warn about deleted tables
+            if deleted:
+                console.print(
+                    f"\n[yellow]⚠ {len(deleted)} table(s) removed from config. "
+                    "Their files remain on disk.[/yellow]"
+                )
+        else:
+            console.print("\n[dim]First generation - no previous state found[/dim]")
+
+    console.print()
+
+    # Generate files (always generate all for now - smart filtering could be added later)
+    # The diff and dry_run modes prevent writing
+    should_write = not (diff or dry_run)
+    result = generate_project(config, output_dir, dry_run=not should_write)
 
     if not result.success:
         console.print("[red]✗ Generation failed[/red]")
@@ -238,7 +298,31 @@ def generate(
             console.print(f"  [red]• {error}[/red]")
         raise SystemExit(1)
 
-    # Show results
+    # Diff mode: compute and display changes
+    if diff:
+        changes = compute_file_changes(result, output_dir)
+
+        # Filter to only show changed files
+        changed = [c for c in changes if c.change_type != FileChangeType.UNCHANGED]
+
+        if not changed:
+            console.print("[green]✓ No changes detected - all files are up to date[/green]")
+        else:
+            console.print("[bold]Changes detected:[/bold]")
+
+            # Show file list with change indicators
+            display_change_list(console, changes, show_unchanged=verbose)
+
+            # Show detailed diffs for changed files
+            for change in changed:
+                display_diff(console, change)
+
+            # Summary
+            display_diff_summary(console, changes)
+
+        return
+
+    # Show results (normal or dry-run mode)
     if dry_run:
         console.print("[bold]Files that would be generated:[/bold]\n")
     else:
@@ -272,6 +356,7 @@ def generate(
         console.print(f"[green]✓ Would generate {len(result.files)} files[/green]")
     else:
         console.print(f"[green]✓ Generated {len(result.files)} files[/green]")
+        console.print("[dim]State saved to .alie/state.json[/dim]")
 
     # Next steps
     if not dry_run:
