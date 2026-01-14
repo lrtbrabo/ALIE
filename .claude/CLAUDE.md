@@ -6,6 +6,34 @@ This document guides you (Claude) when working on Lakeflow Spark Declarative Pip
 
 ---
 
+## Quick Start for New Claude Instances
+
+**IMPORTANT:** Before making changes to ALIE, read these documents in order:
+
+1. **[PROJECT_CONTEXT.md](PROJECT_CONTEXT.md)** - Architecture decisions, patterns, and institutional knowledge
+2. **[CONFIG_REFERENCE.md](../docs/CONFIG_REFERENCE.md)** - Full alie.yml configuration schema
+3. This file (CLAUDE.md) - LSDP/CI-CD documentation lookup procedures
+
+### Key Files to Understand
+
+| File | Purpose |
+|------|---------|
+| `src/alie/models.py` | All Pydantic models - start here for config structure |
+| `src/alie/generator.py` | Code generation logic and template rendering |
+| `src/alie/state.py` | Smart regeneration fingerprinting (v0.3.0+) |
+| `src/alie/diff.py` | Diff preview functionality (v0.3.0+) |
+| `src/alie/templates/*.j2` | Jinja2 templates for generated SQL/YAML |
+
+### Current Version: 0.3.0
+
+Recent features:
+- `--diff` flag for colored unified diff preview
+- `--smart` flag for detecting changed table configurations
+- `reset_allowed` per-table option for schema change handling
+- State tracking in `.alie/state.json`
+
+---
+
 ## ALIE Repository Guidelines
 
 ### Project Overview
@@ -21,14 +49,30 @@ ALIE/
 ├── src/alie/                    # Main package
 │   ├── __init__.py              # Version defined here
 │   ├── cli.py                   # Click CLI commands
+│   ├── config.py                # Config loading and validation
+│   ├── diff.py                  # Diff computation and display (v0.3.0)
 │   ├── generator.py             # Code generation logic
 │   ├── models.py                # Pydantic models for config
+│   ├── state.py                 # State persistence and fingerprinting (v0.3.0)
 │   └── templates/               # Jinja2 SQL templates
 │       ├── raw_table.sql.j2
-│       ├── cdc_table.sql.j2
+│       ├── serving_table.sql.j2
 │       └── ...
-├── tests/                       # pytest tests
-├── docs/examples/               # Sample ALIE projects
+├── tests/                       # pytest tests (151 tests)
+│   ├── test_models.py
+│   ├── test_config.py
+│   ├── test_generator.py
+│   ├── test_integration.py
+│   ├── test_state.py            # (v0.3.0)
+│   └── test_diff.py             # (v0.3.0)
+├── docs/
+│   ├── CONFIG_REFERENCE.md      # Full configuration schema
+│   └── examples/                # Sample ALIE projects
+├── .claude/
+│   ├── CLAUDE.md                # This file - agent instructions
+│   ├── PROJECT_CONTEXT.md       # Architecture & patterns knowledge
+│   ├── kb-lsdp/                 # LSDP knowledge base
+│   └── kb-cicd/                 # CI/CD knowledge base
 ├── .github/
 │   ├── workflows/
 │   │   ├── ci.yml               # Lint + Test + Build
