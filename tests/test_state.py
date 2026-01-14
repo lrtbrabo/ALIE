@@ -8,7 +8,6 @@ import pytest
 from alie.models import (
     AlieConfig,
     DefaultsConfig,
-    GeneratedFile,
     GenerationResult,
     GenerationState,
     ProjectConfig,

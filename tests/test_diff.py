@@ -3,14 +3,13 @@
 from pathlib import Path
 
 import pytest
-from rich.console import Console
 
 from alie.diff import (
     compute_file_changes,
     generate_unified_diff,
     get_syntax_lexer,
 )
-from alie.models import FileChangeType, GeneratedFile, GenerationResult
+from alie.models import FileChangeType, GenerationResult
 
 
 @pytest.fixture
