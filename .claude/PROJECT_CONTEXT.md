@@ -142,19 +142,148 @@ alie generate              # Generate all files
 
 ---
 
-## Testing Patterns
+## Test Suite Documentation
+
+The test suite contains **151 tests** across 6 test files. Below is a comprehensive breakdown of what each file tests.
 
 ### Test Structure
 
 ```
 tests/
-├── test_models.py       # Pydantic validation, edge cases
-├── test_config.py       # YAML loading, file detection
-├── test_generator.py    # Template rendering, file generation
-├── test_integration.py  # End-to-end CLI tests
-├── test_state.py        # Fingerprinting, state persistence
-└── test_diff.py         # Diff computation, display
+├── test_models.py       # 39 tests - Pydantic validation, edge cases
+├── test_config.py       # 11 tests - YAML loading, file detection
+├── test_generator.py    # 16 tests - Template rendering, file generation
+├── test_state.py        # 16 tests - Fingerprinting, state persistence
+├── test_diff.py         # 16 tests - Diff computation, display
+└── test_integration.py  # 53 tests - End-to-end CLI and feature tests
 ```
+
+---
+
+### test_models.py - Pydantic Model Validation
+
+Tests all configuration models and their validators.
+
+| Test Class | What It Tests |
+|------------|---------------|
+| `TestValidators` | `is_valid_sql_identifier()` and `is_valid_spark_type()` helper functions |
+| `TestSoftDeleteConfig` | Default values, custom values, invalid column names |
+| `TestAutoloaderConfig` | Default values, valid/invalid `schema_evolution_mode` values |
+| `TestTableConfig` | Minimal config, primary key as string/list, invalid table names, invalid formats, valid formats, schema hints validation, `has_validation` property, explicit schema, schema mutual exclusivity with hints, empty schema error, invalid column names in schema, complex Spark types in schema |
+| `TestTransformConfig` | Expressions only, python_file only, both raises error, neither raises error |
+| `TestProjectConfig` | Valid config, invalid source_bucket protocol, valid source paths (gs://, s3://, abfss://, /Volumes/), workspace_host validation (HTTPS required), workspace_host optional |
+| `TestAlieConfig` | Minimal config, empty tables raises error, duplicate table names raises error, `get_table()` method |
+
+**Key validations tested:**
+- SQL identifiers must match `^[a-zA-Z_][a-zA-Z0-9_]*$`
+- Spark types must be valid (STRING, INT, DECIMAL(10,2), ARRAY<>, MAP<>, etc.)
+- Source paths must start with gs://, s3://, s3a://, abfss://, wasbs://, or /Volumes/
+- `schema` and `schema_hints` are mutually exclusive
+- `transform.expressions` and `transform.python_file` are mutually exclusive
+
+---
+
+### test_config.py - Configuration Loading
+
+Tests YAML loading and validation.
+
+| Test Class | What It Tests |
+|------------|---------------|
+| `TestLoadYaml` | Load valid YAML, load nonexistent file (raises ConfigError), load invalid YAML syntax |
+| `TestLoadConfig` | Load valid config, load config with validation rules, load config missing required field |
+| `TestValidateConfig` | Validate valid config returns (True, []), validate invalid config returns (False, errors), validate missing python transform file |
+
+**Key behaviors tested:**
+- YAML syntax errors produce clear error messages
+- Missing required fields (like `schema`) produce validation errors
+- Referenced python transform files are validated to exist on disk
+
+---
+
+### test_generator.py - Code Generation
+
+Tests the Generator class and template rendering.
+
+| Test Class | What It Tests |
+|------------|---------------|
+| `TestGenerator` | Generate minimal project (checks all expected file paths), generate with validation (creates validated/quarantine files), raw table content verification (CREATE OR REFRESH, table name, reset.allowed, read_files, source_bucket), transactional table content (AUTO CDC, KEYS, SEQUENCE BY, soft delete, SCD TYPE 1), validated table content (is_valid, validation_errors, ARRAY_COMPACT, rule names), raw table with explicit schema (schema =>, inferColumnTypes false, no schemaHints), raw table with inference (inferColumnTypes true, no schema =>) |
+| `TestGenerateProject` | Dry run mode (files not written to disk), actual generation (files written and verified on disk) |
+| `TestInitProject` | Creates alie.yml, creates transforms/ directory, warns if alie.yml already exists |
+
+**Key outputs verified:**
+- Bronze layer: `src/bronze/{table}_raw.sql`
+- Validation layer: `src/validation/{table}_validated.sql`, `src/validation/{table}_quarantine.sql`
+- Serving layer: `src/serving/{table}.sql`
+- Bundle: `databricks.yml`, `resources/pipeline.yml`, `resources/job.yml`
+- CI/CD: `.github/workflows/validate.yml`, `deploy-dev.yml`, `deploy-prod.yml`
+
+---
+
+### test_state.py - State Management & Fingerprinting
+
+Tests smart regeneration and state persistence.
+
+| Test Class | What It Tests |
+|------------|---------------|
+| `TestContentHash` | Deterministic hashing, different content produces different hash, hash format (64-char hex) |
+| `TestTableFingerprint` | Fingerprint is deterministic, fingerprint changes with config changes, fingerprint changes with ALIE version, fingerprint includes defaults |
+| `TestStatePersistence` | State path is `.alie/state.json`, load missing state returns None, save and load state round-trip, load corrupted JSON returns None |
+| `TestFindChangedTables` | First run marks all tables as new, no changes detected when config unchanged, modified table detected, new table detected |
+| `TestFindDeletedTables` | No deletions when state is None or tables match, deleted table detected when table removed from config |
+| `TestBuildState` | Build state captures all files and fingerprints, tracks source tables for each file |
+
+**Key state tracking:**
+- Fingerprint includes: table config, defaults, ALIE version
+- State file tracks: version, generated_at, config_hash, table_fingerprints, files
+- Change detection: unchanged, modified, new tables
+
+---
+
+### test_diff.py - Diff Computation & Display
+
+Tests file change detection and unified diff generation.
+
+| Test Class | What It Tests |
+|------------|---------------|
+| `TestComputeFileChanges` | All files ADDED when directory empty, UNCHANGED for matching content, MODIFIED for different content, mixed change types |
+| `TestGenerateUnifiedDiff` | Diff for new file shows all additions, diff for deleted file shows all removals, diff for modified file shows changes, diff for identical content is empty |
+| `TestGetSyntaxLexer` | SQL files → "sql", YAML files → "yaml", Python files → "python", unknown extensions → "text" |
+| `TestFileChangeModel` | ADDED change has new_content but no old_content, MODIFIED has both, UNCHANGED has identical content |
+| `TestDiffIntegration` | Full workflow: create existing files, generate new content, compute changes, verify diff output |
+
+**FileChangeType values:**
+- `ADDED` - File doesn't exist on disk
+- `MODIFIED` - File exists but content differs
+- `UNCHANGED` - File exists and content matches
+
+---
+
+### test_integration.py - End-to-End Tests
+
+Comprehensive integration tests covering all features together.
+
+| Test Class | What It Tests |
+|------------|---------------|
+| `TestGeneratedFileSyntax` | All YAML files are valid YAML, all SQL files have CREATE statements, no unrendered Jinja2 artifacts, databricks.yml has required sections (bundle, variables, targets), pipeline.yml has resources.pipelines, workflow files have valid GitHub Actions structure (name, on, jobs) |
+| `TestTemplateRendering` | All templates render with minimal config, all templates render with full config (7 tables with all features), no undefined variable errors |
+| `TestCrossFileConsistency` | Pipeline references existing directories, table names consistent across layers, variable references use ${var} syntax correctly |
+| `TestFullScenario` | Generate from YAML and write all files, verify project structure, all table types generate correctly |
+| `TestIdempotency` | Generate twice produces identical files, content hashes are stable across generations |
+| `TestCLI` | --version shows version, --help shows commands, init creates alie.yml and transforms/, init with --name uses provided name, init warns if file exists, validate success/failure, validate with no config, generate success, generate --dry-run doesn't write files, generate with no config fails |
+| `TestEdgeCases` | Very long table names (50 chars), deep source paths (level1/level2/level3/level4/), many validation rules (10 rules) |
+| `TestRegressions` | Explicit schema uses `schema =>` not `schemaHints`, schema hints uses `schemaHints` not `schema =>`, composite primary keys in CDC KEYS clause |
+| `TestPythonSyntax` | Python transform files have valid syntax (ast.parse), functions defined before use, Python files with validation have correct structure |
+| `TestOnFailureModes` | `quarantine` creates quarantine table, `drop` has no quarantine table but filters, `warn` doesn't filter and has EXPECT/ON VIOLATION WARN |
+| `TestSchemaEvolutionMode` | Default is addNewColumns, rescue mode appears in output, none mode omits schemaEvolutionMode |
+| `TestSchemaColumnValidation` | Missing primary_key in schema raises error, missing sequence_by raises error, missing operation_column raises error, composite key columns all required |
+| `TestFeatureCombinations` | Explicit schema + validation, SQL transform + validation, Python transform + validation drop, schema hints + validation |
+| `TestDefaultFormatResolution` | Explicit format not overwritten by defaults, no format uses defaults.format |
+
+**Full config fixture includes:**
+- 7 tables with different feature combinations
+- Tables with: minimal config, validation, SQL transform, explicit schema, schema hints, composite primary key, validation + transform
+
+---
 
 ### Key Testing Patterns
 
@@ -162,8 +291,10 @@ tests/
 2. **Create minimal configs** with only required fields
 3. **Test both positive and negative cases** (validation errors)
 4. **Use `@pytest.fixture`** for reusable test data
+5. **Verify file content** with substring checks for key elements
+6. **Test idempotency** by generating twice and comparing
 
-Example fixture pattern:
+**Example fixture pattern:**
 ```python
 @pytest.fixture
 def minimal_config() -> AlieConfig:
@@ -184,6 +315,24 @@ def minimal_config() -> AlieConfig:
             ),
         ],
     )
+```
+
+**Running specific test categories:**
+```bash
+# Run all tests
+pytest
+
+# Run specific file
+pytest tests/test_state.py -v
+
+# Run specific class
+pytest tests/test_integration.py::TestCLI -v
+
+# Run tests matching pattern
+pytest -k "fingerprint" -v
+
+# Run with coverage
+pytest --cov=alie --cov-report=term-missing
 ```
 
 ---
